@@ -1,0 +1,14 @@
+{
+  "name": "@paochi/infrastructure",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "@paochi/contracts": "workspace:*",
+    "@paochi/domain": "workspace:*",
+    "@paochi/application": "workspace:*",
+    "@tanstack/ai": "0.64.1",
+    "@tanstack/ai-openai": "0.26.0",
+    "@ag-ui/core": "0.0.59"
+  }
+}

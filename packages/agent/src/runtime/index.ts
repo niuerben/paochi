@@ -1,0 +1,343 @@
+import type { CareerService } from '../../../application/src/services/career.js';
+import { meta, now } from '../../../application/src/services/career.js';
+import type { ModelPort, ModelEvent } from '../../../application/src/ports/model.js';
+import type {
+  WorkItem,
+  Run,
+  Checkpoint,
+  ModelMessage,
+} from '../../../contracts/src/domain/runtime.js';
+import type { ToolRegistry } from '../tools/index.js';
+import { buildContext } from '../context/index.js';
+import { summarizeSession } from '../memory/index.js';
+import { DomainError } from '../../../domain/src/common.js';
+export class AgentRuntime {
+  constructor(
+    readonly service: CareerService,
+    readonly model: ModelPort,
+    private tools: ToolRegistry,
+    private emit: (runId: string, sessionId: string, event: ModelEvent) => void,
+  ) {}
+  claim(): { work: WorkItem; run: Run } | undefined {
+    const store = this.service.store;
+    return store.transaction(() => {
+      const running = store.list('workItem').filter((w) => w.status === 'RUNNING');
+      if (running.length >= 2) return;
+      const profile = this.service.profile();
+      const w = store
+        .list('workItem')
+        .filter((w) => w.status === 'QUEUED')
+        .sort(
+          (a, b) =>
+            Number(a.reason === 'job-changed' && a.payload.manual !== true) -
+            Number(b.reason === 'job-changed' && b.payload.manual !== true),
+        )
+        .find(
+          (w) =>
+            !running.some((r) => r.sessionId === w.sessionId) &&
+            (w.subject.kind !== 'job' || !!profile.text || profile.entries.length > 0),
+        );
+      if (!w) return;
+      const r: Run = {
+        ...meta(),
+        workItemId: w.id,
+        sessionId: w.sessionId,
+        parentRunId: w.lastRunId,
+        generation: w.generation + 1,
+        status: 'RUNNING',
+        modelCalls: 0,
+        toolCalls: 0,
+      };
+      const run = store.put('run', r);
+      const work = store.put('workItem', {
+        ...w,
+        status: 'RUNNING',
+        generation: run.generation,
+        attempts: w.attempts + 1,
+        leaseUntil: new Date(Date.now() + 30000).toISOString(),
+        lastRunId: run.id,
+        error: undefined,
+      });
+      return { work, run };
+    });
+  }
+  owns(w: WorkItem) {
+    const current = this.service.store.get('workItem', w.id);
+    return current?.status === 'RUNNING' && current.generation === w.generation;
+  }
+  renew(w: WorkItem) {
+    if (this.owns(w)) {
+      const current = this.service.require('workItem', w.id);
+      this.service.store.put(
+        'workItem',
+        { ...current, leaseUntil: new Date(Date.now() + 30000).toISOString() },
+        '',
+      );
+    }
+  }
+  recover(force = false) {
+    const store = this.service.store;
+    store.transaction(() => {
+      for (const w of store
+        .list('workItem')
+        .filter(
+          (w) => w.status === 'RUNNING' && (force || Date.parse(w.leaseUntil ?? '') < Date.now()),
+        )) {
+        if (w.lastRunId) {
+          const r = store.get('run', w.lastRunId);
+          if (r) store.put('run', { ...r, status: 'INTERRUPTED', finishedAt: now() });
+        }
+        store.put('workItem', {
+          ...w,
+          status: w.attempts < 3 ? 'QUEUED' : 'FAILED',
+          generation: w.generation + 1,
+          leaseUntil: undefined,
+          error: '上次执行中断，已从检查点恢复',
+        });
+      }
+    });
+  }
+  async execute(w: WorkItem, r: Run, signal: AbortSignal) {
+    const store = this.service.store;
+    const fire = (event: ModelEvent) => this.emit(r.id, r.sessionId, event);
+    let messages: ModelMessage[] = [];
+    let context = '';
+    let cp: Checkpoint | undefined;
+    let modelCalls = 0;
+    let toolCalls = 0;
+    let text = '';
+    const assert = () => {
+      signal.throwIfAborted();
+      if (!this.owns(w)) throw new DomainError('LEASE_REVOKED', '执行已停止', 409);
+    };
+    const checkpoint = (
+      phase: Checkpoint['phase'],
+      pendingCalls: Checkpoint['pendingCalls'] = [],
+    ) => {
+      assert();
+      cp = store.put('checkpoint', {
+        ...(cp ?? meta()),
+        workItemId: w.id,
+        runId: r.id,
+        messages,
+        context,
+        profileVersion: this.service.profile().version,
+        phase,
+        modelCalls,
+        toolCalls,
+        pendingCalls,
+      });
+      const current = this.service.require('workItem', w.id);
+      store.put('workItem', { ...current, checkpointId: cp.id }, '');
+    };
+    try {
+      assert();
+      fire({ type: 'RUN_STARTED' });
+      cp = w.checkpointId ? store.get('checkpoint', w.checkpointId) : undefined;
+      if (cp) {
+        messages = cp.messages;
+        text = messages.filter((m) => m.role === 'assistant').at(-1)?.content ?? '';
+        context = cp.context;
+        // Budgets and counts belong to this Run; completed checkpoint effects remain reusable.
+        modelCalls = 0;
+        toolCalls = 0;
+        if (cp.phase === 'WAITING_INPUT') {
+          context = buildContext(this.service, w).system;
+          messages = [
+            ...messages,
+            { role: 'user', content: JSON.stringify(w.payload.response ?? w.payload) },
+          ];
+          modelCalls = 0;
+          toolCalls = 0;
+          checkpoint('MODEL');
+        }
+      } else {
+        if (w.subject.kind === 'task') {
+          this.service.startPreparation(w.subject.id);
+        }
+        context = buildContext(this.service, w).system;
+        messages = [
+          {
+            role: 'user',
+            content: JSON.stringify({ reason: w.reason, payload: w.payload, subject: w.subject }),
+          },
+        ];
+        checkpoint('MODEL');
+      }
+      while (cp?.phase !== 'DONE') {
+        assert();
+        if (cp?.phase === 'TOOLS' && cp.pendingCalls.length) {
+          for (const call of cp.pendingCalls) {
+            assert();
+            if (toolCalls >= 8) throw new DomainError('TOOL_BUDGET', '已达到本次工具调用上限');
+            const step = store.put('step', {
+              ...meta(),
+              runId: r.id,
+              kind: 'TOOL_CALL',
+              name: call.name,
+              status: 'STARTED',
+              input: call.input,
+            });
+            let result: unknown;
+            try {
+              result = await this.tools.execute(w, call.id, call.name, call.input, signal);
+            } catch (e) {
+              if (e instanceof DomainError && e.code === 'LEASE_REVOKED') throw e;
+              result = {
+                ok: false,
+                error: {
+                  code: e instanceof DomainError ? e.code : 'TOOL_FAILED',
+                  message: e instanceof Error ? e.message : '工具失败',
+                },
+              };
+            }
+            assert();
+            toolCalls++;
+            messages = [
+              ...messages,
+              { role: 'tool', content: JSON.stringify(result), tool_call_id: call.id },
+            ];
+            store.transaction(() => {
+              const failed =
+                !!result && typeof result === 'object' && 'ok' in result && result.ok === false;
+              store.put('step', {
+                ...step,
+                status: failed ? 'FAILED' : 'COMPLETED',
+                output: result,
+              });
+              const remaining = cp!.pendingCalls.filter((c) => c.id !== call.id);
+              checkpoint(remaining.length ? 'TOOLS' : 'MODEL', remaining);
+            });
+            fire({
+              type: 'TOOL_CALL_RESULT',
+              toolCallId: call.id,
+              messageId: step.id,
+              content: JSON.stringify(result),
+            });
+          }
+          const waiting = store
+            .list('card')
+            .some((c) => c.workItemId === w.id && c.status === 'OPEN');
+          if (waiting) {
+            checkpoint('WAITING_INPUT');
+            this.finish(w, r, 'WAITING_INPUT', modelCalls, toolCalls);
+            fire({ type: 'RUN_FINISHED', result: { status: 'WAITING_INPUT' } });
+            return;
+          }
+        }
+        assert();
+        if (modelCalls >= 5) throw new DomainError('MODEL_BUDGET', '已达到本次模型调用上限');
+        const step = store.put('step', {
+          ...meta(),
+          runId: r.id,
+          kind: 'MODEL_CALL',
+          name: 'model',
+          status: 'STARTED',
+          input: { messageCount: messages.length },
+        });
+        modelCalls++;
+        const result = await this.model.complete({
+          messages,
+          system: context,
+          runId: r.id,
+          sessionId: r.sessionId,
+          signal,
+          tools: this.tools.definitions(w),
+          onEvent: fire,
+        });
+        assert();
+        text = result.message.content ?? '';
+        store.transaction(() => {
+          store.put('step', { ...step, status: 'COMPLETED', output: result.message });
+          store.put('usage', {
+            ...meta(),
+            runId: r.id,
+            model: result.model,
+            inputTokens: result.inputTokens,
+            outputTokens: result.outputTokens,
+            attempt: w.attempts,
+            failed: false,
+          });
+          messages = [...messages, result.message];
+          const pending = (result.message.tool_calls ?? []).map((c) => ({
+            id: c.id,
+            name: c.function.name,
+            input: JSON.parse(c.function.arguments),
+          }));
+          checkpoint(pending.length ? 'TOOLS' : 'DONE', pending);
+        });
+        if (!result.message.tool_calls?.length) break;
+      }
+      assert();
+      store.transaction(() => {
+        if (text)
+          store.put('message', {
+            ...meta(),
+            sessionId: r.sessionId,
+            role: 'assistant',
+            text,
+            workItemId: w.id,
+          });
+        this.finish(w, r, 'SUCCEEDED', modelCalls, toolCalls);
+        summarizeSession(store, r.sessionId);
+      });
+      fire({ type: 'RUN_FINISHED' });
+    } catch (e) {
+      const error = e instanceof Error ? e.message : '执行失败';
+      for (const step of store
+        .list('step')
+        .filter((s) => s.runId === r.id && s.status === 'STARTED'))
+        store.put('step', { ...step, status: 'FAILED', output: { error } });
+      const current = store.get('workItem', w.id);
+      if (current && current.generation === w.generation) {
+        const cancelled = current.status === 'CANCELLED';
+        const interrupted =
+          signal.aborted &&
+          signal.reason instanceof DomainError &&
+          signal.reason.code === 'SERVER_STOPPING';
+        const retry = interrupted || (!cancelled && w.attempts < 3 && !(e instanceof DomainError));
+        store.transaction(() => {
+          store.put('run', {
+            ...this.service.require('run', r.id),
+            status: cancelled ? 'CANCELLED' : interrupted ? 'INTERRUPTED' : 'FAILED',
+            modelCalls,
+            toolCalls,
+            finishedAt: now(),
+            error,
+          });
+          store.put('workItem', {
+            ...current,
+            status: cancelled ? 'CANCELLED' : retry ? 'QUEUED' : 'FAILED',
+            leaseUntil: undefined,
+            error,
+          });
+        });
+      } else
+        store.put('run', {
+          ...this.service.require('run', r.id),
+          status: 'CANCELLED',
+          finishedAt: now(),
+          error,
+        });
+      fire({ type: 'RUN_ERROR', message: error });
+    }
+  }
+  private finish(
+    w: WorkItem,
+    r: Run,
+    status: 'SUCCEEDED' | 'WAITING_INPUT',
+    modelCalls: number,
+    toolCalls: number,
+  ) {
+    const store = this.service.store;
+    const current = this.service.require('workItem', w.id);
+    store.put('run', {
+      ...this.service.require('run', r.id),
+      status,
+      modelCalls,
+      toolCalls,
+      finishedAt: now(),
+    });
+    store.put('workItem', { ...current, status, leaseUntil: undefined });
+  }
+}
