@@ -525,12 +525,23 @@ export function App() {
             </h1>
             <p>Agent 整理线索与材料，你来决定去向。</p>
           </div>
-          {!state?.modelConfigured && (
+          {(!state?.modelConfigured || state.modelReady === false) && (
             <div className="setup-banner">
               <Leaf size={20} />
               <div>
-                <strong>先连接你的模型</strong>
-                <p>在“设置与连接”中填写模型连接信息，保存后会继续处理排队工作。</p>
+                <strong>
+                  {state?.modelError
+                    ? '模型连接失败，后台处理已暂停'
+                    : state?.modelConfigured
+                      ? '正在验证模型连接'
+                      : '先连接你的模型'}
+                </strong>
+                <p>
+                  {state?.modelError ??
+                    (state?.modelConfigured
+                      ? '连接验证成功后开始处理。'
+                      : '在“设置与连接”中填写模型连接信息，验证成功后开始处理。')}
+                </p>
               </div>
             </div>
           )}
@@ -737,7 +748,13 @@ export function App() {
             <div className="running">
               <LoaderCircle size={16} className="spin" />
               <span>
-                {state?.modelConfigured ? pretty(activeWork.status) : '工作已排队，等待模型配置'}
+                {state?.modelError
+                  ? '工作已暂停，请检查模型连接'
+                  : state?.modelReady === false
+                    ? '工作已排队，等待模型连接验证'
+                    : state?.modelConfigured
+                      ? pretty(activeWork.status)
+                      : '工作已排队，等待模型配置'}
               </span>
               <button
                 onClick={() =>
@@ -1196,9 +1213,10 @@ export function App() {
         <Modal title="个人实例设置" onClose={() => setModal(undefined)}>
           <h3>模型连接</h3>
           <p>
-            {state.modelConfigured
-              ? '连接信息已保存。填写新信息可以更换模型。'
-              : '保存连接信息后，Agent 开始处理排队的事项。'}
+            {state.modelError ??
+              (state.modelReady
+                ? '模型连接验证成功。填写新信息可以更换模型。'
+                : '先验证模型连接，成功后保存并处理排队事项。')}
           </p>
           <form
             onSubmit={(e) => {
@@ -1229,7 +1247,7 @@ export function App() {
             </label>
             <p className="muted">连接信息保存在个人服务的数据目录，密钥不会返回到页面。</p>
             <button className="solid" disabled={busy}>
-              保存模型连接
+              {busy ? '正在验证连接…' : '验证并保存模型连接'}
             </button>
           </form>
           <h3>设备连接</h3>

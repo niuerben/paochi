@@ -19,6 +19,7 @@ export class Scheduler {
     private source: SourcePort,
     private board: string,
     readonly notifications: NotificationService,
+    private canRunModel = () => this.runtime.model.configured,
   ) {}
   start() {
     this.stopped = false;
@@ -57,8 +58,9 @@ export class Scheduler {
         if (rule.kind === 'SOURCE' && !this.scanning) void this.scan();
         if (rule.kind === 'DEADLINE') this.notifications.deadlines();
       }
-      if (this.runtime.model.configured) {
+      if (this.canRunModel()) {
         while (this.active.size < 2) {
+          if (!this.canRunModel()) break;
           const claimed = this.runtime.claim();
           if (!claimed) break;
           const controller = new AbortController();

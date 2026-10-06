@@ -64,8 +64,8 @@ export async function startServer() {
     : {};
   const model = new TanStackModel({
     ...savedModel,
-    key: process.env.MODEL_API_KEY ?? savedModel.key,
-    model: process.env.MODEL_NAME ?? savedModel.model,
+    key: process.env.MODEL_API_KEY?.trim() || savedModel.key,
+    model: process.env.MODEL_NAME?.trim() || savedModel.model,
     baseUrl: process.env.MODEL_BASE_URL ?? savedModel.baseUrl ?? 'https://api.openai.com/v1',
   });
   const source = new GreenhouseSource();
@@ -81,6 +81,7 @@ export async function startServer() {
     source,
     process.env.SOURCE_BOARD ?? 'anthropic',
     notifications,
+    () => model.ready,
   );
   const port = Number(process.env.PORT ?? 4317),
     host = process.env.HOST ?? '127.0.0.1';
@@ -95,12 +96,16 @@ export async function startServer() {
     scheduler,
     events,
     model,
+    modelConnection: () => ({ modelReady: model.ready, modelError: model.connectionError }),
     notifications,
     rootToken,
     logError: (code) => log('ERROR', 'http.error', { code }),
-    configureModel: (config) => {
+    configureModel: async (config) => {
+      const candidate = new TanStackModel(config);
+      await candidate.validateConnection();
       writeFileSync(modelPath, JSON.stringify(config), { mode: 0o600 });
       model.configure(config);
+      model.ready = true;
     },
     origins,
     webRoot: process.env.PAOCHI_WEB_ROOT ?? (existsSync('dist/web') ? 'dist/web' : undefined),
@@ -132,6 +137,7 @@ export async function startServer() {
   });
   await listening;
   scheduler.start();
+  if (model.configured) void model.validateConnection().catch(() => {});
   const backupTimer = setInterval(
     () =>
       void store

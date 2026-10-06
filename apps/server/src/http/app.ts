@@ -28,7 +28,8 @@ export function createApp(options: {
   webRoot?: string;
   remoteAddress?: (c: unknown) => string;
   backup: () => Promise<string>;
-  configureModel?: (config: ModelConfiguration) => void;
+  configureModel?: (config: ModelConfiguration) => void | Promise<void>;
+  modelConnection?: () => { modelReady: boolean; modelError?: string };
   logError?: (code: string) => void;
 }) {
   const { service: s, scheduler, events, model, notifications } = options;
@@ -113,15 +114,27 @@ export function createApp(options: {
     );
   });
   app.get('/api/v1/system/health', (c) =>
-    c.json(result({ ready: true, modelConfigured: model.configured, processId: process.pid })),
+    c.json(
+      result({
+        ready: true,
+        modelConfigured: model.configured,
+        ...options.modelConnection?.(),
+        processId: process.pid,
+      }),
+    ),
   );
   app.post('/api/v1/system/model', async (c) => {
     if (!options.configureModel)
       throw new DomainError('CONFIG_UNAVAILABLE', '当前实例未开放模型设置', 503);
     const config = modelConfigurationInput.parse(await c.req.json());
-    options.configureModel(config);
+    await options.configureModel(config);
     return c.json(
-      result({ modelConfigured: model.configured, model: config.model, baseUrl: config.baseUrl }),
+      result({
+        modelConfigured: model.configured,
+        ...options.modelConnection?.(),
+        model: config.model,
+        baseUrl: config.baseUrl,
+      }),
     );
   });
   app.post('/api/v1/devices/bootstrap', async (c) => {
@@ -199,7 +212,13 @@ export function createApp(options: {
     return c.json(result({ updated: true }));
   });
   app.get('/api/v1/system/state', (c) =>
-    c.json(result({ ...s.snapshot(), modelConfigured: model.configured })),
+    c.json(
+      result({
+        ...s.snapshot(),
+        modelConfigured: model.configured,
+        ...options.modelConnection?.(),
+      }),
+    ),
   );
   app.get('/api/v1/sync', (c) => {
     const after = Number(c.req.query('after') ?? 0);

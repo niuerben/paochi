@@ -1,9 +1,16 @@
-import { it, expect, afterEach } from 'vitest';
+import { it, expect, afterEach, beforeEach, vi } from 'vitest';
 import { fixture, opportunity } from '../fixtures/helpers.js';
 import { meta } from '../../packages/application/src/services/career.js';
 import { NotificationService } from '../../packages/application/src/services/notifications.js';
 const stores: Array<{ close(): void }> = [];
-afterEach(() => stores.splice(0).forEach((s) => s.close()));
+beforeEach(() => {
+  vi.useFakeTimers({ toFake: ['Date'] });
+  vi.setSystemTime(new Date('2026-10-06T11:59:00Z'));
+});
+afterEach(() => {
+  stores.splice(0).forEach((s) => s.close());
+  vi.useRealTimers();
+});
 it('quiet hours, viewing suppression, claim dedup and sent quota survive in storage', () => {
   const f = fixture();
   stores.push(f.store);

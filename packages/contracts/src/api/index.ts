@@ -47,6 +47,8 @@ export const stateSchema = z.object({
   proposals: z.array(schemas.proposal),
   usage: z.array(schemas.usage),
   modelConfigured: z.boolean(),
+  modelReady: z.boolean().optional(),
+  modelError: z.string().optional(),
 });
 export type State = z.infer<typeof stateSchema>;
 export const modelConfigurationInput = z.object({
