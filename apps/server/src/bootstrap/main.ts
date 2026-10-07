@@ -16,6 +16,10 @@ import { SqliteStore } from '../../../../packages/infrastructure/src/sqlite/repo
 import { CareerService } from '../../../../packages/application/src/services/career.js';
 import { TanStackModel } from '../../../../packages/infrastructure/src/model/tanstack.js';
 import { GreenhouseSource } from '../../../../packages/infrastructure/src/sources/greenhouse.js';
+import { PlaywrightBrowser } from '../../../../packages/infrastructure/src/browser/playwright.js';
+import { ChromeResumeRenderer } from '../../../../packages/infrastructure/src/browser/resume-renderer.js';
+import { SqliteApplicationRepository } from '../../../../packages/infrastructure/src/sqlite/repositories/application-v2.js';
+import { ApplicationV2Service } from '../../../../packages/application/src/services/application-v2.js';
 import { ToolRegistry } from '../../../../packages/agent/src/tools/index.js';
 import { AgentRuntime } from '../../../../packages/agent/src/runtime/index.js';
 import { AgentEvents } from '../../../../packages/infrastructure/src/ag-ui/index.js';
@@ -69,6 +73,11 @@ export async function startServer() {
     baseUrl: process.env.MODEL_BASE_URL ?? savedModel.baseUrl ?? 'https://api.openai.com/v1',
   });
   const source = new GreenhouseSource();
+  const repository = await SqliteApplicationRepository.create(store, join(data, 'backups', `before-v2-${Date.now()}.sqlite`));
+  const renderer = new ChromeResumeRenderer();
+  const browser: PlaywrightBrowser = new PlaywrightBrowser(data, async (file, signal) => application.resolveFile(file, signal));
+  const application: ApplicationV2Service = new ApplicationV2Service(service, repository, browser, renderer,
+    ['boards.greenhouse.io', 'job-boards.greenhouse.io', ...(process.env.APPLICATION_ALLOWED_HOSTS?.split(',').map(h => h.trim()).filter(Boolean) ?? [])], 'REVALIDATE_UNCHANGED');
   const events = new AgentEvents();
   const tools = new ToolRegistry(service, source);
   const runtime = new AgentRuntime(service, model, tools, (run, session, event) =>
@@ -151,6 +160,8 @@ export async function startServer() {
     closing = true;
     clearInterval(backupTimer);
     await scheduler.stop();
+    await browser.close();
+    await renderer.close();
     await new Promise<void>((done) => server.close(() => done()));
     store.close();
     log('INFO', 'server.stopped');
@@ -158,7 +169,7 @@ export async function startServer() {
   };
   process.on('SIGINT', () => void close().then(() => process.exit(0)));
   process.on('SIGTERM', () => void close().then(() => process.exit(0)));
-  return { server, close, service };
+  return { server, close, service, browser, application, tools };
 }
 if (process.env.PAOCHI_SERVER_IMPORT !== '1')
   void startServer().catch((e) => {

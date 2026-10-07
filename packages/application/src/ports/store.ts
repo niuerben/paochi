@@ -7,6 +7,7 @@ export interface Store {
   remove(kind: Kind, id: string): void;
   transaction<T>(fn: () => T): T;
   once<T>(key: string, input: unknown, fn: () => T): T;
+  receipt<T>(key: string, input: unknown): { result: T } | undefined;
   events(after: number, limit?: number): DomainEvent[];
   event(type: string, kind: string, id: string, data: unknown): void;
   backup(path: string): Promise<void>;

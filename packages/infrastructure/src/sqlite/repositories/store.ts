@@ -87,6 +87,12 @@ export class SqliteStore implements Store {
       return result;
     });
   }
+  receipt<T>(key: string, input: unknown): { result: T } | undefined {
+    const row = this.db.prepare('SELECT inputHash,result FROM operations WHERE key=?').get(key);
+    if (!row) return undefined;
+    if (row.inputHash !== digest(input)) throw new DomainError('OPERATION_CONFLICT', '操作编号已用于其他内容', 409);
+    return { result: JSON.parse(String(row.result)) as T };
+  }
   event(type: string, kind: string, id: string, data: unknown) {
     this.db
       .prepare('INSERT INTO events(type,entityKind,entityId,at,data) VALUES(?,?,?,?,?)')

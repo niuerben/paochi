@@ -106,6 +106,7 @@ export class AgentRuntime {
     let modelCalls = 0;
     let toolCalls = 0;
     let text = '';
+    const v2 = w.subject.kind === 'task' && this.service.applicationV2?.isV2(w.subject.id);
     const assert = () => {
       signal.throwIfAborted();
       if (!this.owns(w)) throw new DomainError('LEASE_REVOKED', '执行已停止', 409);
@@ -129,6 +130,13 @@ export class AgentRuntime {
       });
       const current = this.service.require('workItem', w.id);
       store.put('workItem', { ...current, checkpointId: cp.id }, '');
+    };
+    const yieldRun = () => {
+      store.transaction(() => {
+        store.put('run', { ...this.service.require('run', r.id), status: 'SUCCEEDED', modelCalls, toolCalls, finishedAt: now() });
+        store.put('workItem', { ...this.service.require('workItem', w.id), status: 'QUEUED', leaseUntil: undefined });
+      });
+      fire({ type: 'RUN_FINISHED', result: { status: 'QUEUED' } });
     };
     try {
       assert();
@@ -166,10 +174,17 @@ export class AgentRuntime {
       }
       while (cp?.phase !== 'DONE') {
         assert();
+        if (v2 && cp?.phase !== 'TOOLS' && this.service.applicationV2!.hasBlockingCard(w)) {
+          checkpoint('WAITING_INPUT'); this.finish(w, r, 'WAITING_INPUT', modelCalls, toolCalls);
+          fire({ type: 'RUN_FINISHED', result: { status: 'WAITING_INPUT' } }); return;
+        }
         if (cp?.phase === 'TOOLS' && cp.pendingCalls.length) {
           for (const call of cp.pendingCalls) {
             assert();
-            if (toolCalls >= 8) throw new DomainError('TOOL_BUDGET', '已达到本次工具调用上限');
+            if (toolCalls >= 8) {
+              if (v2) { yieldRun(); return; }
+              throw new DomainError('TOOL_BUDGET', '已达到本次工具调用上限');
+            }
             const step = store.put('step', {
               ...meta(),
               runId: r.id,
@@ -218,7 +233,7 @@ export class AgentRuntime {
           const waiting = store
             .list('card')
             .some((c) => c.workItemId === w.id && c.status === 'OPEN');
-          if (waiting) {
+          if (waiting || (v2 && this.service.applicationV2!.blocking(w))) {
             checkpoint('WAITING_INPUT');
             this.finish(w, r, 'WAITING_INPUT', modelCalls, toolCalls);
             fire({ type: 'RUN_FINISHED', result: { status: 'WAITING_INPUT' } });
@@ -226,7 +241,14 @@ export class AgentRuntime {
           }
         }
         assert();
-        if (modelCalls >= 5) throw new DomainError('MODEL_BUDGET', '已达到本次模型调用上限');
+        if (v2) {
+          await this.service.applicationV2!.prepareFiles(w, signal, assert);
+          context = buildContext(this.service, this.service.require('workItem', w.id)).system;
+        }
+        if (modelCalls >= 5) {
+          if (v2) { yieldRun(); return; }
+          throw new DomainError('MODEL_BUDGET', '已达到本次模型调用上限');
+        }
         const step = store.put('step', {
           ...meta(),
           runId: r.id,
@@ -269,6 +291,11 @@ export class AgentRuntime {
         if (!result.message.tool_calls?.length) break;
       }
       assert();
+      if (v2 && this.service.applicationV2!.blocking(w, true)) {
+        if (text) store.put('message', { ...meta(), sessionId: r.sessionId, role: 'assistant', text, workItemId: w.id });
+        checkpoint('WAITING_INPUT'); this.finish(w, r, 'WAITING_INPUT', modelCalls, toolCalls);
+        fire({ type: 'RUN_FINISHED', result: { status: 'WAITING_INPUT' } }); return;
+      }
       store.transaction(() => {
         if (text)
           store.put('message', {

@@ -11,7 +11,7 @@ await build({
   format: 'cjs',
   target: 'node24',
   sourcemap: true,
-  external: ['node:*'],
+  external: ['node:*', 'playwright-core'],
 });
 await build({
   entryPoints: ['apps/desktop/src/main/index.ts'],

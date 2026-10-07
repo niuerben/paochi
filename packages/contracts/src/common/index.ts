@@ -29,6 +29,12 @@ export const errorSchema = z.object({
 export type ApiResult<T> =
   | { ok: true; data: T; requestId: string }
   | { ok: false; error: z.infer<typeof errorSchema>; requestId: string };
+/** Public JSON envelope. HTTP status consistency must be enforced by the HTTP adapter. */
+export const apiResultSchema = <T extends z.ZodType>(data: T) =>
+  z.discriminatedUnion('ok', [
+    z.object({ ok: z.literal(true), data, requestId: id }),
+    z.object({ ok: z.literal(false), error: errorSchema, requestId: id }),
+  ]);
 export const known = <T extends z.ZodType>(schema: T) =>
   z.discriminatedUnion('status', [
     z.object({ status: z.literal('known'), value: schema }),

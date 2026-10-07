@@ -14,7 +14,8 @@ import {
 const ref = z.object({ id, version: z.number().int().positive() });
 export const toolSpecs = {
   get_profile: {
-    description: '读取职业资料与有效依据。',
+    description:
+      '读取职业资料与当前工作相关的有效依据。subjectId 省略时使用服务端工作上下文；显式对象必须属于当前工作关联对象。',
     input: z.object({ subjectId: z.string().optional() }),
     output: z.object({ profile: profileSchema, evidence: z.array(evidenceSchema) }),
     write: false,
@@ -37,7 +38,8 @@ export const toolSpecs = {
     write: false,
   },
   list_evidence: {
-    description: '检索当前事项相关且有效的依据。',
+    description:
+      '检索当前事项相关且有效的依据。省略 subjectId 不表示读取全部证据；SUBJECT 证据仅限绑定事项，反馈归属通过 Feedback.subject 解析。',
     input: z.object({
       subjectId: z.string().optional(),
       limit: z.number().int().min(1).max(30).default(10),
@@ -52,7 +54,8 @@ export const toolSpecs = {
     write: false,
   },
   save_assessment: {
-    description: '保存当前岗位判断。引用真实证据，保留未知字段。',
+    description:
+      '保存当前岗位判断。引用相关且未撤销的用户资料、偏好或反馈，遵守证据归属和 scope；模型自述不是证据，未知保留未知。',
     input: z.object({
       jobId: id,
       jobVersion: z.number().int().positive(),
@@ -63,7 +66,8 @@ export const toolSpecs = {
     write: true,
   },
   save_draft: {
-    description: '保存当前准备任务的草稿与缺失项。每个事实引用资料证据。',
+    description:
+      '保存当前准备任务的草稿与缺失项。职业事实引用用户资料或用户确认的画像事实依据；反馈和模型自述不能证明经历，事实依据不足列入 missing。',
     input: z.object({
       taskId: id,
       taskVersion: z.number().int().positive(),
@@ -75,7 +79,8 @@ export const toolSpecs = {
     write: true,
   },
   propose_profile_change: {
-    description: '为用户提出结构化画像修改，等待确认。',
+    description:
+      '为用户提出结构化画像修改，等待明确确认。提出及确认时都校验证据有效性、归属和目标 scope；扩大范围只在用户确认后生效。',
     input: z.object({
       profileVersion: z.number().int().positive(),
       entries: z.array(profileEntrySchema).min(1).max(100),
@@ -109,6 +114,13 @@ export const toolSpecs = {
   },
 };
 export type ToolName = keyof typeof toolSpecs;
+/** Success remains the tool's raw DTO; failures do not use the HTTP response envelope. */
+export const toolFailureSchema = z.object({
+  ok: z.literal(false),
+  error: z.object({ code: z.string().min(1), message: z.string().min(1) }),
+});
+export const toolResultSchema = (name: ToolName) =>
+  z.union([toolFailureSchema, toolSpecs[name].output]);
 export const toolPolicies = Object.fromEntries(
   (Object.keys(toolSpecs) as ToolName[]).map((name) => [
     name,

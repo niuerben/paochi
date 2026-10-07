@@ -20,6 +20,7 @@ import type { Subject } from '../../../../packages/contracts/src/common/index.js
 import type { Card } from '../../../../packages/contracts/src/interaction/index.js';
 import { Modal, Pill } from '../../../../packages/ui/src/index.js';
 import { DecisionCard } from '../cards/DecisionCard.js';
+import { ApplicationPanel } from '../cards/ApplicationPanel.js';
 import { saveText, openUrl } from '../platform/index.js';
 
 const labels: Record<string, string> = {
@@ -76,6 +77,9 @@ export function App() {
   const [modal, setModal] = useState<string>();
   const [busy, setBusy] = useState(false);
   const [text, setText] = useState('');
+  const [verificationCode, setVerificationCode] = useState('');
+  const verificationBusy = useRef<{ current: boolean; pending?: Promise<unknown> }>({ current: false });
+  const verificationSending = useRef(false);
   const [drafts, setDrafts] = useState<Record<string, string>>({});
   const [pending, setPending] = useState<{ card: Card; option: Card['options'][number] } | null>(
     null,
@@ -173,6 +177,7 @@ export function App() {
   const current =
     selected ??
     activeCards[0]?.subject ??
+    state?.applicationV2?.cards.find(c => c.status === 'OPEN')?.subject ??
     (state?.opportunities[0]
       ? {
           kind: 'opportunity' as const,
@@ -214,6 +219,13 @@ export function App() {
       ? state?.opportunities.find((o) => o.jobId === current.id)
       : undefined);
   const task = state?.tasks.find((t) => t.id === current?.id);
+  const submission = state?.applicationV2?.results.filter(r => r.binding.taskId === task?.id).at(-1);
+  const challengeId = task && !['COMPLETED', 'CANCELLED', 'FAILED'].includes(task.status) &&
+    submission?.status === 'WAITING_VERIFICATION' ? submission.challengeId : undefined;
+  const submissionUnknown = task && !['COMPLETED', 'CANCELLED', 'FAILED'].includes(task.status) && submission?.status === 'UNKNOWN';
+  useEffect(() => {
+    setVerificationCode('');
+  }, [current?.kind, current?.id, challengeId]);
   const application = state?.applications.find((a) => a.id === current?.id);
   const offer = state?.offers.find((o) => o.id === current?.id);
   const jobId =
@@ -233,7 +245,7 @@ export function App() {
       (s.subject.id === current?.id && s.subject.kind === current?.kind) ||
       (!!boundTaskId && s.subject.kind === 'task' && s.subject.id === boundTaskId),
   );
-  const activeWork = state?.workItems.find(
+  const activeWork = challengeId || submissionUnknown || task?.status === 'COMPLETED' ? undefined : state?.workItems.find(
     (w) => w.subject.id === current?.id && ['QUEUED', 'RUNNING'].includes(w.status),
   );
   const activeRun = state?.runs.find(
@@ -267,7 +279,8 @@ export function App() {
     }
   }
   function select(s: Subject) {
-    if (current) setDrafts((d) => ({ ...d, [`${current.kind}:${current.id}`]: text }));
+    setVerificationCode('');
+    if (current && !challengeId) setDrafts((d) => ({ ...d, [`${current.kind}:${current.id}`]: text }));
     setText(drafts[`${s.kind}:${s.id}`] ?? '');
     setSelected(s);
   }
@@ -290,10 +303,27 @@ export function App() {
     } else void act(() => respond(card, option));
   }
   async function submitText() {
+    if (submissionUnknown) return;
+    if (challengeId && task) {
+      if (busy || verificationSending.current || !verificationCode.trim()) return;
+      const secret = verificationCode.trim();
+      setVerificationCode('');
+      verificationSending.current = true;
+      await act(async () => {
+        try {
+          await verificationBusy.current.pending?.catch(() => {});
+          verificationBusy.current.current = true;
+          const checked = await client.verification(task.id, challengeId, secret);
+          if (checked.status === 'WAITING_VERIFICATION') setError('验证码未通过，请重新输入邮箱验证码');
+        } finally { verificationBusy.current.current = false; verificationSending.current = false; }
+      });
+      return;
+    }
     if (!text.trim()) return;
     const message = text;
     await act(async () => {
-      await client.message(message, current);
+      if (card?.kind === 'clarification' && card.payload.applicationV2 === true) await client.command(`interactions/${card.id}/respond`, { text: message }, card.version);
+      else await client.message(message, current);
       setText('');
     });
   }
@@ -451,7 +481,7 @@ export function App() {
               </button>
             ))}
           {state?.tasks
-            .filter((t) => t.status === 'READY' || t.status === 'AWAITING_CONFIRMATION')
+            .filter((t) => t.status === 'READY' || t.status === 'AWAITING_CONFIRMATION' || state.applicationV2?.materials.some(a => a.taskId === t.id))
             .map((t) => (
               <button
                 className="subject"
@@ -525,7 +555,7 @@ export function App() {
             </h1>
             <p>Agent 整理线索与材料，你来决定去向。</p>
           </div>
-          {(!state?.modelConfigured || state.modelReady === false) && (
+          {!challengeId && !submissionUnknown && (!state?.modelConfigured || state.modelReady === false) && (
             <div className="setup-banner">
               <Leaf size={20} />
               <div>
@@ -632,6 +662,7 @@ export function App() {
               {offer.reasons.length > 0 && <p>{offer.reasons.join('；')}</p>}
             </section>
           )}
+          {task && state?.applicationV2?.materials.some(a => a.taskId === task.id) && <ApplicationPanel client={client} state={state} task={task} busy={busy} act={act} verificationBusy={verificationBusy.current} />}
           {artifact && (
             <section className="artifact-panel">
               <div className="panel-top">
@@ -653,7 +684,7 @@ export function App() {
               </button>
             </section>
           )}
-          {task?.status === 'READY' && (
+          {task?.status === 'READY' && !state?.applicationV2?.materials.some(a => a.taskId === task.id) && (
             <button
               className="solid open-application"
               disabled={busy}
@@ -781,7 +812,7 @@ export function App() {
           <section className="compose">
             <div className="compose-context">
               <span className="online-dot" />
-              {current
+              {submissionUnknown ? '提交结果待核实，请先核实网站结果' : challengeId ? '输入邮箱验证码，发送后验证并继续提交' : current
                 ? `针对${offer ? '这份 Offer' : task ? '这份材料' : application ? '这次申请' : '当前事项'}补充`
                 : '与 Agent 讨论求职目标'}
               <button
@@ -794,9 +825,14 @@ export function App() {
             </div>
             <textarea
               ref={textRef}
-              value={text}
-              onChange={(e) => setText(e.target.value)}
-              placeholder="也可以说说你的想法，例如：这次可以接受，但以后还是优先深圳。"
+              aria-label={challengeId ? '对话验证码' : '对话输入'}
+              value={submissionUnknown ? '' : challengeId ? verificationCode : text}
+              onChange={(e) => challengeId ? setVerificationCode(e.target.value) : setText(e.target.value)}
+              autoComplete={challengeId ? 'off' : undefined}
+              spellCheck={challengeId ? false : undefined}
+              maxLength={challengeId ? 128 : undefined}
+              disabled={submissionUnknown || (challengeId ? busy : undefined)}
+              placeholder={submissionUnknown ? '请点击“我已在浏览器完成，核实结果”' : challengeId ? '输入邮箱验证码本身' : '也可以说说你的想法，例如：这次可以接受，但以后还是优先深圳。'}
               onKeyDown={(e) => {
                 if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) {
                   e.preventDefault();
@@ -805,10 +841,10 @@ export function App() {
               }}
             />
             <div className="compose-footer">
-              <span>选项优先 · 文字补充　Ctrl + Enter 发送</span>
+              <span>{submissionUnknown ? '仅核实网站结果，不再次提交' : challengeId ? '验证码仅用于本次验证，不保存到对话' : '选项优先 · 文字补充'}{!submissionUnknown && '　Ctrl + Enter 发送'}</span>
               <button
-                aria-label="发送补充"
-                disabled={busy || !text.trim()}
+                aria-label={challengeId ? '发送验证码' : '发送补充'}
+                disabled={busy || submissionUnknown || !(challengeId ? verificationCode : text).trim()}
                 onClick={() => void submitText()}
               >
                 <ArrowUp size={18} />

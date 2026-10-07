@@ -1,5 +1,7 @@
 import type { ApiResult, Subject } from '../../contracts/src/common/index.js';
-import { stateSchema, type State } from '../../contracts/src/api/index.js';
+import { activatedStateSchema, type ActivatedState as State } from '../../contracts/src/api/application-v2.js';
+import { applicationV2ApiOutputs } from '../../contracts/src/api/application-v2.js';
+import { resumeExportOutput, structuredArtifactSchema, formFieldCopyOutput } from '../../contracts/src/materials/index.js';
 export type { State };
 export class ApiError extends Error {
   constructor(
@@ -52,7 +54,23 @@ export class PaochiClient {
     return this.request<T>(path, { operationId, input, expectedVersion });
   }
   async state() {
-    return stateSchema.parse(await this.request<State>('system/state'));
+    return activatedStateSchema.parse(await this.request<State>('system/state'));
+  }
+  async verification(taskId: string, challengeId: string, code: string, operationId = crypto.randomUUID()) {
+    return applicationV2ApiOutputs['POST tasks/:id/verification'].parse(
+      await this.request(`tasks/${taskId}/verification`, { challengeId, operationId, code }));
+  }
+  async verifyBrowserSubmission(taskId: string, signal?: AbortSignal) {
+    return applicationV2ApiOutputs['POST tasks/:id/verify-browser-submission'].parse(
+      await this.request(`tasks/${taskId}/verify-browser-submission`, {}, { signal }));
+  }
+  async editResume(id: string, version: number, resumeVersion: number, resumeText: string) { return structuredArtifactSchema.parse(await this.command(`artifacts/${id}/resume/edit`, { resumeVersion, resumeText }, version)); }
+  async editField(id: string, version: number, fieldId: string, fieldVersion: number, answer: string) { return structuredArtifactSchema.parse(await this.command(`artifacts/${id}/form-fields/${fieldId}/edit`, { fieldVersion, answer }, version)); }
+  async exportResume(id: string, version: number, resumeVersion: number, format: 'TXT' | 'PDF') { return resumeExportOutput.parse(await this.command(`artifacts/${id}/resume/export`, { resumeVersion, format }, version)); }
+  async copyField(id: string, fieldId: string) { return formFieldCopyOutput.parse(await this.request(`artifacts/${id}/form-fields/${fieldId}/copy`)); }
+  async downloadFile(id: string) {
+    const response = await fetch(`${this.base}/api/v1/files/${id}`, { headers: { Authorization: `Bearer ${this.token}` } });
+    if (!response.ok) throw new ApiError('FILE_UNAVAILABLE', '文件下载失败'); return response.blob();
   }
   message(text: string, subject?: Subject) {
     return this.command('sessions/messages', { text, subject });

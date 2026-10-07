@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { subject } from '../common/index.js';
+import { date, id, subject } from '../common/index.js';
 import { profileEntrySchema, offerSchema } from '../domain/career.js';
 import { schemas } from '../domain/index.js';
 export const importProfileInput = z.object({ text: z.string().trim().min(1).max(30000) });
@@ -61,3 +61,14 @@ export const modelConfigurationInput = z.object({
     .refine((value) => ['http:', 'https:'].includes(new URL(value).protocol)),
 });
 export type ModelConfiguration = z.infer<typeof modelConfigurationInput>;
+
+// Connection requests deliberately retain their existing non-command shapes.
+export const bootstrapInput = z.object({ kind: z.enum(['WEB', 'WINDOWS']).default('WEB') });
+export const pairInput = z.object({
+  code: z.string(),
+  name: z.string().max(100),
+  kind: z.enum(['WEB', 'WINDOWS']).default('WEB'),
+});
+export const deviceConnectionOutput = z.object({ token: z.string().min(1), deviceId: id });
+export const pairCodeOutput = z.object({ code: z.string().regex(/^\d{6}$/), expiresAt: date });
+export const deliveryAcknowledgeInput = z.object({ sent: z.boolean() });

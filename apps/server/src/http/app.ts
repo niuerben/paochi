@@ -1,3 +1,4 @@
+import { registerApplicationV2Routes } from './application-v2.js';
 import { Hono } from 'hono';
 import { cors } from 'hono/cors';
 import { streamSSE } from 'hono/streaming';
@@ -215,6 +216,7 @@ export function createApp(options: {
     c.json(
       result({
         ...s.snapshot(),
+        ...(s.applicationV2 ? { applicationV2: s.applicationV2.state() } : {}),
         modelConfigured: model.configured,
         ...options.modelConnection?.(),
       }),
@@ -304,8 +306,10 @@ export function createApp(options: {
   for (const [path, action] of routes)
     app.post(`/api/v1/${path}`, async (c) => {
       const cmd = command.parse(await c.req.json());
+      if (action === 'interaction.respond' && s.applicationV2?.repository.get('card', c.req.param('id')!)) return c.json(result(s.applicationV2.respond(c.req.param('id')!, cmd)));
       return c.json(result(s.execute(action, c.req.param('id'), cmd)));
     });
+  registerApplicationV2Routes(app, s);
   const lists = {
     jobs: 'job',
     opportunities: 'opportunity',

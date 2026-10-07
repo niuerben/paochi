@@ -23,6 +23,7 @@ import { feedbackOpportunity } from '../../../domain/src/opportunity/index.js';
 import { transitionTask } from '../../../domain/src/preparation/index.js';
 import { changeOffer } from '../../../domain/src/offer/index.js';
 import { excludedTitle } from '../../../domain/src/profile/index.js';
+import type { ApplicationV2Service } from './application-v2.js';
 
 export const now = () => new Date().toISOString();
 export const meta = () => ({ id: randomUUID(), version: 1, createdAt: now(), updatedAt: now() });
@@ -63,6 +64,7 @@ export const cardOptions = {
   ],
 };
 export class CareerService {
+  applicationV2?: ApplicationV2Service;
   constructor(readonly store: Store) {
     this.initialize();
   }
@@ -323,6 +325,7 @@ export class CareerService {
       return o;
     }
     if (action === 'interaction.respond') {
+      if (this.applicationV2?.isClarification(target!)) return this.applicationV2.respondClarification(target!, c);
       return this.respond(target!, c);
     }
     if (action === 'message.send') {
@@ -535,7 +538,7 @@ export class CareerService {
     const job = this.require('job', o.jobId);
     if (job.version !== o.jobVersion)
       throw new DomainError('VERSION_CONFLICT', '岗位已更新，请重新评估', 409, job.version);
-    const t = this.store.put('task', {
+    let t = this.store.put('task', {
       ...meta(),
       opportunityId: o.id,
       jobId: o.jobId,
@@ -543,6 +546,10 @@ export class CareerService {
       profileVersion: this.profile().version,
       status: 'QUEUED',
     });
+    if (this.applicationV2) {
+      this.applicationV2.initialize(t.id);
+      t = this.require('task', t.id);
+    }
     this.closeCards('opportunity', o.id);
     this.enqueue(
       { kind: 'task', id: t.id, version: t.version },
