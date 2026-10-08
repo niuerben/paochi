@@ -1,0 +1,306 @@
+import { z } from 'zod';
+import { date, id, subject } from './common.js';
+import { profileEntrySchema, offerSchema } from './domain.js';
+import { schemas } from './domain.js';
+export const importProfileInput = z.object({ text: z.string().trim().min(1).max(30000) });
+export const confirmProfileInput = z.object({ entries: z.array(profileEntrySchema).max(100) });
+export const importJobInput = z.object({
+  title: z.string().trim().min(1).max(200),
+  company: z.string().max(200),
+  text: z.string().trim().min(1).max(50000),
+  url: z.string().url().optional(),
+  location: z.string().optional(),
+  salary: z.string().optional(),
+});
+export const messageInput = z.object({
+  text: z.string().trim().min(1).max(10000),
+  subject: subject.optional(),
+});
+export const offerInput = offerSchema
+  .pick({ title: true, conditions: true, evidence: true })
+  .extend({
+    title: z.string().trim().min(1).max(200),
+    evidence: z.string().trim().min(1).max(30000),
+  });
+export const followUpInput = z.object({
+  status: z.enum(['APPLIED', 'TEST', 'INTERVIEW', 'OFFER', 'REJECTED', 'WITHDRAWN']),
+  evidence: z.string().trim().min(1).max(10000),
+});
+export const stateSchema = z.object({
+  profile: schemas.profile,
+  jobs: z.array(schemas.job),
+  opportunities: z.array(schemas.opportunity),
+  tasks: z.array(schemas.task),
+  artifacts: z.array(schemas.artifact),
+  applications: z.array(schemas.application),
+  offers: z.array(schemas.offer),
+  cards: z.array(schemas.card),
+  responses: z.array(schemas.response),
+  sessions: z.array(schemas.session),
+  messages: z.array(schemas.message),
+  workItems: z.array(schemas.workItem),
+  runs: z.array(schemas.run),
+  notifications: z.array(schemas.notification),
+  policy: schemas.policy,
+  triggers: z.array(schemas.triggerRule),
+  sources: z.array(schemas.source),
+  proposals: z.array(schemas.proposal),
+  usage: z.array(schemas.usage),
+  modelConfigured: z.boolean(),
+  modelReady: z.boolean().optional(),
+  modelError: z.string().optional(),
+});
+export type State = z.infer<typeof stateSchema>;
+export const modelConfigurationInput = z.object({
+  key: z.string().trim().min(1).max(4096),
+  model: z.string().trim().min(1).max(200),
+  baseUrl: z
+    .string()
+    .url()
+    .max(1000)
+    .refine((value) => ['http:', 'https:'].includes(new URL(value).protocol)),
+});
+export type ModelConfiguration = z.infer<typeof modelConfigurationInput>;
+
+// Connection requests deliberately retain their existing non-command shapes.
+export const bootstrapInput = z.object({ kind: z.enum(['WEB', 'WINDOWS']).default('WEB') });
+export const pairInput = z.object({
+  code: z.string(),
+  name: z.string().max(100),
+  kind: z.enum(['WEB', 'WINDOWS']).default('WEB'),
+});
+export const deviceConnectionOutput = z.object({ token: z.string().min(1), deviceId: id });
+export const pairCodeOutput = z.object({ code: z.string().regex(/^\d{6}$/), expiresAt: date });
+export const deliveryAcknowledgeInput = z.object({ sent: z.boolean() });
+
+
+
+
+import {
+  formAnswerTextSchema,
+  formQuestionsInput,
+  materialTargetSchema,
+  structuredArtifactSchema,
+  resumeExportInput,
+  resumeExportOutput,
+  formFieldCopyOutput,
+} from './materials.js';
+
+/** Proposed routes, not part of apiOutputs until implemented and activated. */
+export const materialApiContracts = {
+  'POST tasks/:id/form-questions': { input: formQuestionsInput, output: schemas.workItem },
+  'POST material-field-proposals/:id/respond': {
+    input: z.object({ confirmed: z.boolean() }),
+    output: z.union([structuredArtifactSchema, z.object({ rejected: z.literal(true) })]),
+  },
+  'POST artifacts/:id/form-fields/:fieldId/edit': {
+    input: z.object({ fieldVersion: z.number().int().positive(), answer: formAnswerTextSchema }),
+    output: structuredArtifactSchema,
+  },
+  'POST artifacts/:id/resume/edit': {
+    input: z.object({
+      resumeVersion: z.number().int().positive(),
+      resumeText: z.string().max(30000),
+    }),
+    output: structuredArtifactSchema,
+  },
+  'POST artifacts/:id/confirm': {
+    input: z.object({ target: materialTargetSchema, confirmed: z.literal(true) }),
+    output: structuredArtifactSchema,
+  },
+  'POST artifacts/:id/resume/export': { input: resumeExportInput, output: resumeExportOutput },
+  'GET artifacts/:id/form-fields/:fieldId/copy': { output: formFieldCopyOutput },
+} as const;
+
+
+
+import { apiResultSchema } from './common.js';
+import { eventSchema } from './events.js';
+import { applicationUrlSchema } from './sources.js';
+
+export const publicDeviceSchema = schemas.device.omit({ tokenHash: true });
+export const taskOpenOutput = z.object({ task: schemas.task, url: applicationUrlSchema });
+export const interactionRespondOutput = z.union([
+  schemas.task,
+  schemas.opportunity,
+  schemas.card,
+  schemas.application,
+  schemas.offer,
+  schemas.profile,
+  schemas.proposal,
+  schemas.workItem,
+  z.object({ dismissed: z.literal(true) }),
+]);
+
+/** Intent-specific validation must accompany the route-level union. */
+export const interactionOutputs = {
+  prepare: schemas.task,
+  like: z.union([schemas.card, schemas.opportunity]),
+  later: z.union([schemas.card, schemas.opportunity]),
+  dislike: schemas.opportunity,
+  explain: schemas.workItem,
+  clarify_once: schemas.workItem,
+  clarify_global: schemas.workItem,
+  clarify_no: schemas.workItem,
+  revise_material: schemas.workItem,
+  confirm_material: schemas.task,
+  cancel_task: schemas.task,
+  confirm_applied: schemas.application,
+  confirm_follow_up: schemas.application,
+  confirm_proposal: schemas.profile,
+  reject_proposal: schemas.proposal,
+  offer_like: schemas.offer,
+  offer_dislike: schemas.offer,
+  offer_mixed: schemas.offer,
+  offer_accept: schemas.offer,
+  offer_decline: schemas.offer,
+  offer_consider: schemas.offer,
+  dismiss: z.object({ dismissed: z.literal(true) }),
+  TEXT_ONLY: schemas.workItem,
+} as const;
+
+// Event data is validated by entity kind, including device redaction; no untyped top-level DTO.
+export const syncEventOutput = z.union(
+  Object.entries(schemas).map(([kind, schema]) =>
+    eventSchema.extend({
+      entityKind: z.literal(kind),
+      data: kind === 'device' ? publicDeviceSchema : schema,
+    }),
+  ),
+);
+
+/** Exact success data contracts, indexed by HTTP method and route template (without /api/v1). */
+export const apiOutputs = {
+  'GET system/health': z.object({
+    ready: z.boolean(),
+    modelConfigured: z.boolean(),
+    processId: z.number().int().positive(),
+    modelReady: z.boolean().optional(),
+    modelError: z.string().optional(),
+  }),
+  'GET system/state': stateSchema,
+  'GET sync': z.array(syncEventOutput),
+  'GET devices': z.array(publicDeviceSchema),
+  'GET profile': schemas.profile,
+  'POST devices/bootstrap': deviceConnectionOutput,
+  'POST devices/pair': deviceConnectionOutput,
+  'POST devices/pair-code': pairCodeOutput,
+  'POST devices/:id/revoke': publicDeviceSchema,
+  'POST devices/presence': z.object({ updated: z.literal(true) }),
+  'POST system/model': z.object({
+    modelConfigured: z.boolean(),
+    model: z.string(),
+    baseUrl: z.string().url(),
+    modelReady: z.boolean().optional(),
+    modelError: z.string().optional(),
+  }),
+  'POST system/backup': z.object({ path: z.string().min(1) }),
+  'POST profile/import': schemas.workItem,
+  'POST profile/confirm': schemas.profile,
+  'POST jobs/import': schemas.job,
+  'POST opportunities/:id/feedback': z.union([schemas.opportunity, schemas.task]),
+  'POST opportunities/:id/prepare': schemas.task,
+  'POST interactions/:id/respond': interactionRespondOutput,
+  'POST artifacts/:id/edit': schemas.artifact,
+  'POST tasks/:id/open': taskOpenOutput,
+  'POST applications/:id/follow-up': schemas.application,
+  'POST applications/:id/offers': schemas.offer,
+  'POST sessions/messages': schemas.workItem,
+  'POST work-items/:id/cancel': schemas.workItem,
+  'POST work-items/:id/retry': schemas.workItem,
+  'POST profile/proposals/:id/undo': schemas.profile,
+  'POST opportunities/feedback/:id/undo': schemas.feedback,
+  'POST notifications/policy': schemas.policy,
+  'POST notifications/:id/read': schemas.notification,
+  'POST triggers/:id/update': schemas.triggerRule,
+  'POST triggers/scan': schemas.source.refine(
+    (value) => value.error === undefined,
+    '扫描失败必须返回失败信封',
+  ),
+  'GET notifications/deliveries': z.array(
+    z.object({ notification: schemas.notification, delivery: schemas.delivery }),
+  ),
+  'POST notifications/deliveries/:id': schemas.delivery,
+  'GET jobs': z.array(schemas.job),
+  'GET jobs/:id': schemas.job,
+  'GET opportunities': z.array(schemas.opportunity),
+  'GET opportunities/:id': schemas.opportunity,
+  'GET tasks': z.array(schemas.task),
+  'GET tasks/:id': schemas.task,
+  'GET artifacts': z.array(schemas.artifact),
+  'GET artifacts/:id': schemas.artifact,
+  'GET applications': z.array(schemas.application),
+  'GET applications/:id': schemas.application,
+  'GET offers': z.array(schemas.offer),
+  'GET offers/:id': schemas.offer,
+  'GET sessions': z.array(schemas.session),
+  'GET sessions/:id': schemas.session,
+  'GET work-items': z.array(schemas.workItem),
+  'GET work-items/:id': schemas.workItem,
+  'GET runs': z.array(schemas.run),
+  'GET runs/:id': schemas.run,
+  'GET interactions': z.array(schemas.card),
+  'GET interactions/:id': schemas.card,
+  'GET notifications': z.array(schemas.notification),
+  'GET notifications/:id': schemas.notification,
+  'GET triggers': z.array(schemas.triggerRule),
+  'GET triggers/:id': schemas.triggerRule,
+} as const;
+export type ApiOutputRoute = keyof typeof apiOutputs;
+export const apiResponseSchema = (route: ApiOutputRoute) => apiResultSchema(apiOutputs[route]);
+
+
+
+
+import { formFieldsProposalSchema } from './materials.js';
+import {
+  observedApplicationReviewSchema,
+  applicationSubmissionResultSchema,
+} from './form.js';
+import { submissionReviewCardSchema } from './interaction.js';
+
+
+import { submissionAuthorizationSchema } from './form.js';
+import { applicationRevalidationReceiptSchema } from './form.js';
+import { manualSubmissionSchema } from './form.js';
+
+export const applicationV2StateSchema = z.object({
+  activation: z.literal('ACTIVE'),
+  materials: z.array(structuredArtifactSchema),
+  proposals: z.array(formFieldsProposalSchema),
+  reviews: z.array(observedApplicationReviewSchema),
+  cards: z.array(submissionReviewCardSchema),
+  results: z.array(applicationSubmissionResultSchema),
+  manualSubmissions: z.array(manualSubmissionSchema).default([]),
+  revalidations: z.array(applicationRevalidationReceiptSchema).default([]),
+  reviewValidity: z
+    .array(
+      z.object({
+        reviewId: z.string().uuid(),
+        authorizationId: z.string().uuid().optional(),
+        effectiveExpiresAt: z.iso.datetime(),
+        status: z.enum(['CURRENT', 'RENEWED', 'REVALIDATION_REQUIRED']),
+      }),
+    )
+    .default([]),
+});
+export const activatedStateSchema = stateSchema.extend({
+  applicationV2: applicationV2StateSchema.optional(),
+});
+export type ActivatedState = z.infer<typeof activatedStateSchema>;
+export const applicationV2ApiOutputs = {
+  ...apiOutputs,
+  ...Object.fromEntries(
+    Object.entries(materialApiContracts).map(([route, contract]) => [route, contract.output]),
+  ),
+  'GET system/state': activatedStateSchema,
+  'POST interactions/:id/respond': z.union([
+    interactionRespondOutput,
+    submissionAuthorizationSchema,
+  ]),
+  'POST tasks/:id/resume-browser': z.object({ resumed: z.literal(true) }),
+  'POST tasks/:id/verification': applicationSubmissionResultSchema,
+  'POST tasks/:id/verify-browser-submission': z.union([applicationSubmissionResultSchema, manualSubmissionSchema,
+    z.object({ status: z.literal('UNKNOWN'), reason: z.string() })]),
+};
+
