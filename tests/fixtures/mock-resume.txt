@@ -1,0 +1,57 @@
+MOCK ACCEPTANCE TEST
+SYNTHETIC CANDIDATE PROFILE FOR LOCAL ACCEPTANCE TESTING
+All personal details, education, employment and preferences below belong to a fictional test candidate. This complete test record exercises resume parsing and common application fields. It does not authorize a real application submission.
+
+Personal information
+Name: Mock Acceptance Test
+First Name: Mock
+Last Name: Acceptance Test
+Email: mock-acceptance@example.invalid
+Phone: (202) 555-0100
+Country: United States
+Country phone code: +1
+City: Fort Collins
+State: Colorado
+Address: 100 Mock Test Avenue
+Postal code: 80521
+LinkedIn Profile: https://example.invalid/mock-acceptance/linkedin
+Website: https://example.invalid/mock-acceptance
+GitHub: https://example.invalid/mock-acceptance/github
+
+Education (fictional test record)
+School: Aalborg University
+Degree: Other
+Discipline: Computer Science
+Start date month: September
+Start date year: 2022
+End date month: January
+End date year: 2026
+
+Work experience (fictional test record)
+Company: Mock Acceptance Labs (fictional)
+Job title: Software Engineering Intern
+Start date: June 2025
+End date: August 2025
+Built a TypeScript and SQLite application to organize synthetic job application records.
+Implemented form validation and browser integration tests for a local test application.
+
+Projects (fictional test records)
+Application Workspace: React, TypeScript and SQLite workspace for synthetic resumes and form answer drafts.
+Browser Form Test Harness: Playwright test harness for text fields, choices and attachment readback on local fixtures.
+
+Skills
+TypeScript, JavaScript, React, Node.js, SQL, SQLite, Git, Playwright, automated testing.
+
+Job search preferences (synthetic)
+Target role: Early Career Software Engineer
+Preferred cities: Fort Collins, Seattle
+Top location preference: Fort Collins, CO
+Excluded job title keywords: Senior, Staff, Principal
+How did you hear about us: Anduril Website
+Available start date: February 2026
+Willing to relocate: Yes
+Work authorization in the United States: No
+Requires visa sponsorship: Yes
+Security clearance: None
+Citizenship: Not provided; ask if required.
+Salary expectation: Not provided; ask if required.

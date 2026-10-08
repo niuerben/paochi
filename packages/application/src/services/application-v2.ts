@@ -309,7 +309,22 @@ export class ApplicationV2Service {
     if (name in materialToolSpecs)
       return this.repository.transaction(() => {
         guard();
-        return this.materialTool(name as keyof typeof materialToolSpecs, input);
+        const retryFormBatch =
+          name === 'get_form_field_batch' &&
+          this.career.store.get('workItem', w.id)?.payload.retryFormBatch === true;
+        const result = this.materialTool(
+          name as keyof typeof materialToolSpecs,
+          input,
+          retryFormBatch,
+        );
+        if (retryFormBatch) {
+          const current = this.career.require('workItem', w.id);
+          this.career.store.put('workItem', {
+            ...current,
+            payload: { ...current.payload, retryFormBatch: false },
+          });
+        }
+        return result;
       });
     if (name === 'open_application_form') {
       const v = browserApplicationToolSpecs.open_application_form.input.parse(input);
@@ -475,7 +490,11 @@ export class ApplicationV2Service {
     if (!attempt || !same(attempt.binding, v.binding)) failure('SUBJECT_MISMATCH');
     return this.verify(attempt, signal, guard);
   }
-  private materialTool(name: keyof typeof materialToolSpecs, input: unknown) {
+  private materialTool(name: keyof typeof materialToolSpecs, input: unknown, retryFormBatch = false) {
+    if (name === 'get_form_field_batch') return this.getFormFieldBatch(materialToolSpecs.get_form_field_batch.input.parse(input), retryFormBatch);
+    if (name === 'define_form_fields_batch') return this.defineFormFieldsBatch(materialToolSpecs.define_form_fields_batch.input.parse(input));
+    if (name === 'get_form_field_choices') return this.getFormFieldChoices(materialToolSpecs.get_form_field_choices.input.parse(input));
+    if (name === 'save_form_answers_batch') return this.saveFormAnswersBatch(materialToolSpecs.save_form_answers_batch.input.parse(input));
     if (name === 'get_material_context')
       return this.material(materialToolSpecs.get_material_context.input.parse(input).taskId)!;
     if (name === 'define_form_fields') {
@@ -556,6 +575,108 @@ export class ApplicationV2Service {
       resumeVersion: a.resumeVersion + 1,
       resumeStatus: 'DRAFT',
     });
+  }
+  private getFormFieldBatch(v: z.infer<typeof materialToolSpecs.get_form_field_batch.input>, retryFormBatch = false) {
+    const a = this.context(v);
+    const current = this.repository.list('observation').filter(o => o.binding.taskId === v.taskId).at(-1);
+    if (!current || current.id !== v.formSnapshotId || current.access !== 'AVAILABLE') failure('FORM_REFERENCE_STALE');
+    const controls = current.controls.filter(c => ['TEXT', 'URL', 'CHOICE'].includes(c.type));
+    if (!controls.length || controls.length > 100) failure('FORM_FIELD_UNSUPPORTED');
+    const active = this.repository.list('formBatch').filter(b => b.taskId === v.taskId && b.formSnapshotId === current.id && b.status === 'OPEN').at(-1);
+    if (active && active.phase !== v.phase) failure('FORM_REFERENCE_STALE', '先完成当前阶段的批次');
+    if (v.phase === 'ANSWERS' && (controls.length !== a.formFields.length ||
+      !controls.every(c => a.formFields.some(f => this.matchesDefinition(c, f))))) failure('FORM_REFERENCE_STALE', '先完成全部字段映射');
+    let batch = this.repository.list('formBatch').filter(b => b.taskId === v.taskId && b.phase === v.phase &&
+      b.formSnapshotId === current.id && b.browserSessionId === current.binding.browserSessionId).at(-1);
+    if (batch && !same(batch.fieldIds, controls.map(c => c.id))) failure('FORM_REFERENCE_STALE');
+    if (batch && (batch.taskVersion !== v.taskVersion || batch.artifactVersion !== a.version || batch.artifactId !== a.id)) {
+      if (!retryFormBatch) failure('VERSION_CONFLICT');
+      batch = undefined;
+    }
+    if (batch?.status === 'FAILED') failure('MODEL_BATCH_FAILED', '当前批次恢复次数已耗尽');
+    if (!batch) batch = { ...meta(), taskId: v.taskId, taskVersion: v.taskVersion, artifactId: a.id, artifactVersion: a.version,
+      formSnapshotId: current.id, browserSessionId: current.binding.browserSessionId, phase: v.phase,
+      fieldIds: controls.map(c => c.id), cursor: 0, size: 8, activeIds: [], definitions: [], retries: 0,
+      maxOutputTokens: 8192, receipts: [], status: 'OPEN' };
+    const fields = [];
+    for (const c of controls.slice(batch.cursor, batch.cursor + batch.size)) {
+      const saved = a.formFields.find(f => f.id === c.id);
+      const field = { id: c.id, label: c.label, type: c.type as 'TEXT' | 'URL' | 'CHOICE', required: c.required,
+        choices: c.choices.length <= 20 ? c.choices : [], choiceCount: c.choices.length,
+        ...(c.maxLength === undefined ? {} : { maxLength: c.maxLength }), ...(c.numeric ? { numeric: c.numeric } : {}),
+        ...(v.phase === 'ANSWERS' && saved ? { category: saved.category, fieldVersion: saved.version, answer: saved.answer } : {}) };
+      if (fields.length && Buffer.byteLength(JSON.stringify([...fields, field]), 'utf8') > 4096) break;
+      fields.push(field);
+    }
+    batch.activeIds = fields.map(f => f.id);
+    this.repository.save('formBatch', batch);
+    return { batchId: batch.id, phase: batch.phase, status: batch.status, taskVersion: batch.taskVersion,
+      artifactId: a.id, artifactVersion: a.version, formSnapshotId: current.id,
+      cursor: batch.cursor, processed: batch.cursor, total: batch.fieldIds.length, next: batch.status === 'OPEN', fields };
+  }
+  private defineFormFieldsBatch(v: z.infer<typeof materialToolSpecs.define_form_fields_batch.input>) {
+    const batch = this.repository.get('formBatch', v.batchId);
+    if (!batch || batch.taskId !== v.taskId || batch.artifactId !== v.artifactId || batch.phase !== 'DEFINE') failure('SUBJECT_MISMATCH');
+    this.task(v.taskId);
+    const current = this.repository.list('observation').filter(o => o.binding.taskId === v.taskId).at(-1);
+    if (!current || current.id !== batch.formSnapshotId || current.access !== 'AVAILABLE' || current.binding.browserSessionId !== batch.browserSessionId) failure('FORM_REFERENCE_STALE');
+    const digest = createHash('sha256').update(canonical(v.fields)).digest('hex');
+    const receipt = batch.receipts.find(r => r.cursor === v.cursor);
+    if (receipt) { if (receipt.digest !== digest) failure('TOOL_CONFLICT'); return receipt.result; }
+    const a = this.context(v);
+    if (batch.status !== 'OPEN' || batch.cursor !== v.cursor || batch.artifactVersion !== a.version || batch.taskVersion !== v.taskVersion ||
+      !same(batch.activeIds, v.fields.map(f => f.id))) failure('FORM_REFERENCE_STALE');
+    for (const f of v.fields) {
+      const c = current.controls.find(c => c.id === f.id)!;
+      batch.definitions.push(formFieldDefinitionSchema.parse({ id: c.id, label: c.label, type: c.type, required: c.required,
+        category: f.category, choices: c.choices, ...(c.maxLength === undefined ? {} : { maxLength: c.maxLength }), ...(c.numeric ? { numeric: c.numeric } : {}) }));
+    }
+    batch.cursor += v.fields.length; batch.activeIds = []; batch.retries = 0; batch.maxOutputTokens = 8192;
+    if (batch.cursor === batch.fieldIds.length) {
+      const controls = current.controls.filter(c => ['TEXT', 'URL', 'CHOICE'].includes(c.type));
+      if (!same(batch.fieldIds, controls.map(c => c.id)) || controls.length !== batch.definitions.length ||
+        !controls.every(c => batch.definitions.some(f => this.matchesDefinition(c, f)))) failure('FORM_REFERENCE_STALE');
+      const saved = this.applyFields(a, batch.definitions);
+      batch.artifactVersion = saved.version; batch.status = 'FINISHED';
+      batch.taskVersion = this.task(v.taskId).version;
+    }
+    const result = { batchId: batch.id, phase: batch.phase, status: batch.status, artifactVersion: batch.artifactVersion,
+      cursor: batch.cursor, processed: v.fields.length, total: batch.fieldIds.length, next: batch.status === 'OPEN' };
+    batch.receipts.push({ cursor: v.cursor, digest, result }); this.repository.save('formBatch', batch);
+    return result;
+  }
+  private getFormFieldChoices(v: z.infer<typeof materialToolSpecs.get_form_field_choices.input>) {
+    const batch = this.repository.get('formBatch', v.batchId);
+    if (!batch || batch.taskId !== v.taskId || !batch.activeIds.includes(v.fieldId) || batch.status !== 'OPEN') failure('SUBJECT_MISMATCH');
+    if (this.task(v.taskId).version !== batch.taskVersion || this.material(v.taskId)!.version !== batch.artifactVersion) failure('VERSION_CONFLICT');
+    const current = this.repository.list('observation').filter(o => o.binding.taskId === v.taskId).at(-1);
+    if (!current || current.id !== batch.formSnapshotId || current.binding.browserSessionId !== batch.browserSessionId) failure('FORM_REFERENCE_STALE');
+    const choices = current.controls.find(c => c.id === v.fieldId)?.choices.filter(c => c.toLocaleLowerCase().includes(v.query.toLocaleLowerCase())) ?? [];
+    const page = choices.slice(v.offset, v.offset + 20);
+    return { choices: page, total: choices.length, nextOffset: v.offset + page.length < choices.length ? v.offset + page.length : null };
+  }
+  private saveFormAnswersBatch(v: z.infer<typeof materialToolSpecs.save_form_answers_batch.input>) {
+    const batch = this.repository.get('formBatch', v.batchId);
+    if (!batch || batch.taskId !== v.taskId || batch.artifactId !== v.artifactId || batch.phase !== 'ANSWERS') failure('SUBJECT_MISMATCH');
+    this.task(v.taskId);
+    const current = this.repository.list('observation').filter(o => o.binding.taskId === v.taskId).at(-1);
+    if (!current || current.id !== batch.formSnapshotId || current.access !== 'AVAILABLE' || current.binding.browserSessionId !== batch.browserSessionId) failure('FORM_REFERENCE_STALE');
+    const digest = createHash('sha256').update(canonical(v.answers)).digest('hex');
+    const receipt = batch.receipts.find(r => r.cursor === v.cursor);
+    if (receipt) { if (receipt.digest !== digest) failure('TOOL_CONFLICT'); return receipt.result; }
+    const a = this.context(v);
+    if (batch.status !== 'OPEN' || batch.cursor !== v.cursor || batch.artifactVersion !== a.version || batch.taskVersion !== v.taskVersion ||
+      !same(batch.activeIds, v.answers.map(f => f.fieldId))) failure('FORM_REFERENCE_STALE');
+    const saved = this.materialTool('save_form_answers', { taskId: v.taskId, taskVersion: v.taskVersion,
+      artifactId: a.id, artifactVersion: a.version, answers: v.answers }) as StructuredArtifact;
+    batch.artifactVersion = saved.version; batch.cursor += v.answers.length; batch.activeIds = [];
+    batch.taskVersion = this.task(v.taskId).version;
+    batch.retries = 0; batch.maxOutputTokens = 8192;
+    if (batch.cursor === batch.fieldIds.length) batch.status = 'FINISHED';
+    const result = { batchId: batch.id, phase: batch.phase, status: batch.status, artifactVersion: saved.version,
+      cursor: batch.cursor, processed: v.answers.length, total: batch.fieldIds.length, next: batch.status === 'OPEN' };
+    batch.receipts.push({ cursor: v.cursor, digest, result }); this.repository.save('formBatch', batch);
+    return result;
   }
   private applyFields(
     a: StructuredArtifact,
@@ -1232,7 +1353,6 @@ export class ApplicationV2Service {
     if (this.verificationRequests.has(input.operationId) || record.phase !== 'WAITING' || record.requestOperationId === input.operationId)
       return this.verify(attempt, signal, () => {});
     const review = this.repository.get('review', record.reviewId)!;
-    this.verificationMaterial(review);
     if (!this.browser.continueVerification) failure('VERIFICATION_UNSUPPORTED');
     const expected = this.repository.get('observation', review.observationId);
     if (!expected) failure('APPLICATION_REVIEW_STALE');
@@ -1243,6 +1363,7 @@ export class ApplicationV2Service {
     this.verificationRequests.add(input.operationId);
     let clicked = false;
     try {
+      this.verificationMaterial(review);
       await this.browser.continueVerification({ binding: record.binding, challengeId: record.id, code: input.code, expected }, signal, () => {
         signal.throwIfAborted();
         this.verificationMaterial(review);
@@ -1259,14 +1380,19 @@ export class ApplicationV2Service {
         this.repository.save('verification', { ...current, phase: 'FINISHED' });
         return this.verify(attempt, signal, () => this.verificationMaterialUnlessCompleted(review));
       }
-      if (!clicked && error instanceof DomainError && error.code === 'VERIFICATION_CODE_INVALID') {
+      if (!clicked && error instanceof DomainError && ['VERIFICATION_CODE_INVALID', 'VERIFICATION_INTERRUPTED'].includes(error.code)) {
         this.repository.save('verification', { ...current, phase: 'WAITING' });
+        if (error.code === 'VERIFICATION_INTERRUPTED')
+          throw new DomainError('VERIFICATION_INTERRUPTED', '网站尚未允许提交，本次未点击，请检查页面后重试', 409);
         throw new DomainError('VERIFICATION_CODE_INVALID', '验证码未通过网页校验', 409);
       }
-      this.repository.save('verification', { ...current, phase: 'UNKNOWN' });
-      if (!clicked && error instanceof DomainError && ['APPLICATION_REVIEW_STALE', 'VERIFICATION_CHALLENGE_STALE', 'BROWSER_SESSION_CLOSED'].includes(error.code))
+      if (!clicked && error instanceof DomainError && ['APPLICATION_REVIEW_STALE', 'VERIFICATION_CHALLENGE_STALE', 'BROWSER_SESSION_CLOSED'].includes(error.code)) {
+        this.repository.save('verification', { ...current, phase: 'FINISHED' });
+        this.unknown(attempt, '本次验证码未点击提交，申请内容、挑战或会话已变化，请重新核对');
         throw new DomainError(error.code, '申请内容、挑战或会话已变化，请重新核对', 409);
-      return this.unknown(attempt, '验证执行中断，请核实网站结果');
+      }
+      this.repository.save('verification', { ...current, phase: 'UNKNOWN' });
+      return this.unknown(attempt, clicked ? '已尝试提交，结果待核实，请核实网站结果' : '验证执行中断，本次未点击提交，请核实网站结果');
     } finally {
       input.code = '';
       if (raw && typeof raw === 'object' && 'code' in raw) (raw as { code: string }).code = '';
@@ -1406,6 +1532,7 @@ export class ApplicationV2Service {
       .at(-1);
     return {
       material: this.material(taskId),
+      batch: this.repository.list('formBatch').filter(b => b.taskId === taskId).at(-1),
       evidence: this.evidenceForTask(taskId),
       observation: observations.at(-1),
       files: this.repository.files().filter((f) => f.artifactId === this.material(taskId)?.id),

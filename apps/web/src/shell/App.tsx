@@ -78,8 +78,8 @@ export function App() {
   const [busy, setBusy] = useState(false);
   const [text, setText] = useState('');
   const [verificationCode, setVerificationCode] = useState('');
-  const verificationBusy = useRef<{ current: boolean; pending?: Promise<unknown> }>({ current: false });
-  const verificationSending = useRef(false);
+  const verificationBusy = useRef<{ current: boolean; sending?: boolean;
+    pending?: ReturnType<PaochiClient['verifyBrowserSubmission']> }>({ current: false });
   const [drafts, setDrafts] = useState<Record<string, string>>({});
   const [pending, setPending] = useState<{ card: Card; option: Card['options'][number] } | null>(
     null,
@@ -302,21 +302,36 @@ export function App() {
       setFeedbackScope('SUBJECT');
     } else void act(() => respond(card, option));
   }
+  async function submitVerification(code: string) {
+    if (!challengeId || !task || busy || verificationBusy.current.sending || !code.trim()) return;
+    let secret = code.trim();
+    const taskId = task.id, expectedChallenge = challengeId;
+    verificationBusy.current.sending = true;
+    setVerificationCode('');
+    try {
+      await act(async () => {
+        const pending = verificationBusy.current.pending;
+        if (pending) {
+          const checked = await pending;
+          if (checked.status !== 'WAITING_VERIFICATION' || checked.challengeId !== expectedChallenge) {
+            setError(checked.status === 'SUCCEEDED' ? '网站已确认提交，无需再发送验证码' : '验证码挑战已变化，请核对当前结果后重新输入');
+            return;
+          }
+        }
+        verificationBusy.current.current = true;
+        const checked = await client.verification(taskId, expectedChallenge, secret);
+        if (checked.status === 'WAITING_VERIFICATION') setError('验证码未通过，请重新输入邮箱验证码');
+      });
+    } finally {
+      secret = '';
+      verificationBusy.current.current = false;
+      verificationBusy.current.sending = false;
+    }
+  }
   async function submitText() {
     if (submissionUnknown) return;
     if (challengeId && task) {
-      if (busy || verificationSending.current || !verificationCode.trim()) return;
-      const secret = verificationCode.trim();
-      setVerificationCode('');
-      verificationSending.current = true;
-      await act(async () => {
-        try {
-          await verificationBusy.current.pending?.catch(() => {});
-          verificationBusy.current.current = true;
-          const checked = await client.verification(task.id, challengeId, secret);
-          if (checked.status === 'WAITING_VERIFICATION') setError('验证码未通过，请重新输入邮箱验证码');
-        } finally { verificationBusy.current.current = false; verificationSending.current = false; }
-      });
+      await submitVerification(verificationCode);
       return;
     }
     if (!text.trim()) return;
@@ -662,7 +677,7 @@ export function App() {
               {offer.reasons.length > 0 && <p>{offer.reasons.join('；')}</p>}
             </section>
           )}
-          {task && state?.applicationV2?.materials.some(a => a.taskId === task.id) && <ApplicationPanel client={client} state={state} task={task} busy={busy} act={act} verificationBusy={verificationBusy.current} />}
+          {task && state?.applicationV2?.materials.some(a => a.taskId === task.id) && <ApplicationPanel client={client} state={state} task={task} busy={busy} act={act} verificationBusy={verificationBusy.current} submitVerification={submitVerification} />}
           {artifact && (
             <section className="artifact-panel">
               <div className="panel-top">

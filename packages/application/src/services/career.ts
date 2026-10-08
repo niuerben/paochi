@@ -353,6 +353,9 @@ export class CareerService {
       requireVersion(work.version, c.expectedVersion);
       if (work.status !== 'FAILED')
         throw new DomainError('INVALID_TRANSITION', '只有失败工作可以重试', 409);
+      const v2Task = work.subject.kind === 'task' && !!this.applicationV2?.isV2(work.subject.id);
+      const retryFormBatch = v2Task && work.error === 'VERSION_CONFLICT';
+      if (v2Task) this.startPreparation(work.subject.id);
       return this.store.put('workItem', {
         ...work,
         status: 'QUEUED',
@@ -360,6 +363,7 @@ export class CareerService {
         checkpointId: undefined,
         error: undefined,
         leaseUntil: undefined,
+        ...(retryFormBatch ? { payload: { ...work.payload, retryFormBatch: true } } : {}),
       });
     }
     if (action === 'work.cancel') {
@@ -568,12 +572,15 @@ export class CareerService {
   }
   startPreparation(taskId: string) {
     const task = this.require('task', taskId);
-    if (['QUEUED', 'PREPARING', 'NEEDS_REVIEW'].includes(task.status))
-      this.store.put('task', {
-        ...transitionTask(task, 'PREPARING'),
-        profileVersion: this.profile().version,
-        jobVersion: this.require('job', task.jobId).version,
-      });
+    if (!['QUEUED', 'PREPARING', 'NEEDS_REVIEW'].includes(task.status)) return;
+    const profileVersion = this.profile().version;
+    const jobVersion = this.require('job', task.jobId).version;
+    if (task.status === 'PREPARING' && task.profileVersion === profileVersion && task.jobVersion === jobVersion) return;
+    this.store.put('task', {
+      ...transitionTask(task, 'PREPARING'),
+      profileVersion,
+      jobVersion,
+    });
   }
   makeCard(
     s: Subject,

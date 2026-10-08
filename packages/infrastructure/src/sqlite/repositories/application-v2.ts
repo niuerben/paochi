@@ -21,8 +21,10 @@ import {
 import { submissionReviewCardSchema } from '../../../../contracts/src/interaction/application-form.js';
 import { applicationRevalidationReceiptSchema } from '../../../../contracts/src/application-form/revalidation.js';
 import { verificationRecordSchema, manualSubmissionSchema } from '../../../../contracts/src/application-form/verification.js';
+import { formBatchSchema } from '../../../../contracts/src/materials/form-batch.js';
 
 const parsers = {
+  formBatch: formBatchSchema,
   verification: verificationRecordSchema,
   manualSubmission: manualSubmissionSchema,
   material: structuredArtifactSchema,

@@ -1,6 +1,7 @@
 import type { ModelMessage } from '../../../contracts/src/domain/runtime.js';
 export type ModelEvent = { type: string; [key: string]: unknown };
 export interface ModelInput {
+  maxOutputTokens?: number;
   messages: ModelMessage[];
   system: string;
   runId: string;
@@ -10,6 +11,8 @@ export interface ModelInput {
   onEvent: (event: ModelEvent) => void;
 }
 export interface ModelResult {
+  finishReason?: string | null;
+  streamCompleted?: boolean;
   message: ModelMessage;
   inputTokens: number;
   outputTokens: number;

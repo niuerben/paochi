@@ -10,13 +10,16 @@ export function ApplicationPanel({
   busy,
   act,
   verificationBusy,
+  submitVerification,
 }: {
   client: PaochiClient;
   state: State;
   task: Task;
   busy: boolean;
   act: (fn: () => Promise<unknown>) => Promise<void>;
-  verificationBusy: { current: boolean; pending?: Promise<unknown> };
+  verificationBusy: { current: boolean; sending?: boolean;
+    pending?: ReturnType<PaochiClient['verifyBrowserSubmission']> };
+  submitVerification?: (code: string) => Promise<void>;
 }) {
   const material = state.applicationV2?.materials.find((a) => a.taskId === task.id);
   const review = state.applicationV2?.reviews.filter((r) => r.binding.taskId === task.id).at(-1);
@@ -35,6 +38,8 @@ export function ApplicationPanel({
   const [value, setValue] = useState('');
   const [code, setCode] = useState('');
   const [verificationError, setVerificationError] = useState('');
+  const [taskActionMessage, setTaskActionMessage] = useState('');
+  const [fieldFilter, setFieldFilter] = useState<'ALL' | 'MISSING' | 'DRAFT' | 'CONFIRMED'>('ALL');
   const actRef = useRef(act);
   actRef.current = act;
   const manual = state.applicationV2?.manualSubmissions?.find(r => r.binding.taskId === task.id);
@@ -47,7 +52,7 @@ export function ApplicationPanel({
     let timer: ReturnType<typeof setTimeout>;
     const poll = async () => {
       if (!active) return;
-      if (verificationBusy.current) { timer = setTimeout(poll, 5000); return; }
+      if (verificationBusy.current || verificationBusy.sending) { timer = setTimeout(poll, 5000); return; }
       verificationBusy.current = true;
       let again = true;
       try {
@@ -55,7 +60,7 @@ export function ApplicationPanel({
         verificationBusy.pending = pending;
         const checked = await pending;
         again = checked.status === 'WAITING_VERIFICATION';
-        if (active && (checked.status !== 'WAITING_VERIFICATION' || checked.challengeId !== challengeId))
+        if (active && !verificationBusy.sending && (checked.status !== 'WAITING_VERIFICATION' || checked.challengeId !== challengeId))
           await actRef.current(async () => checked);
       } catch {
         again = false;
@@ -70,6 +75,9 @@ export function ApplicationPanel({
   }, [challengeId, task.id, task.status, client]);
   if (!material) return null;
   const ended = ['COMPLETED', 'CANCELLED', 'FAILED'].includes(task.status);
+  const editingField = material.formFields.find((f) => f.id === editing);
+  const taskWork = state.workItems.filter((w) => w.subject.kind === 'task' && w.subject.id === task.id)
+    .sort((a, b) => Date.parse(a.createdAt) - Date.parse(b.createdAt)).at(-1);
   async function download(format: 'TXT' | 'PDF') {
     const file = await client.exportResume(
       material!.id,
@@ -89,17 +97,29 @@ export function ApplicationPanel({
     }
   }
   return (
-    <section className="artifact-panel">
+    <section className="artifact-panel application-materials">
       <h3>本次申请材料</h3>
-      <h4>简历 · {material.resumeStatus === 'CONFIRMED' ? '已确认' : '草稿'}</h4>
-      <p className="prewrap">{material.resumeText || '等待整理简历正文'}</p>
+      <section className="resume-card">
+      <div className="material-section-heading">
+        <h4>申请简历</h4>
+        <span className={`field-status ${material.resumeStatus.toLowerCase()}`}>
+          {material.resumeText ? material.resumeStatus === 'CONFIRMED' ? '已确认' : '待检查' : '尚未生成'}
+        </span>
+      </div>
+      {material.resumeText ? (
+        <details className="resume-preview">
+          <summary>查看简历正文</summary>
+          <p className="prewrap">{material.resumeText}</p>
+        </details>
+      ) : <p className="material-empty">简历正文还没有整理好。</p>}
       {material.resumeMissing.map((m) => (
         <p className="missing" key={m.id}>
           {m.prompt}
         </p>
       ))}
-      <div className="choices">
+      <div className="material-actions">
         <button
+          className="outline"
           disabled={busy || ended}
           onClick={() => {
             setEditing('resume');
@@ -110,15 +130,17 @@ export function ApplicationPanel({
         </button>
         {(['TXT', 'PDF'] as const).map((format) => (
           <button
+            className="text-link"
             key={format}
             disabled={busy || !material.resumeText || ended}
             onClick={() => void act(() => download(format))}
           >
-            下载 {format} · {material.resumeStatus === 'DRAFT' ? '未确认' : '已确认'}
+            下载 {format}
           </button>
         ))}
         <button
-          disabled={busy || ended}
+          className="solid"
+          disabled={busy || ended || !material.resumeText}
           onClick={() =>
             void act(() =>
               client.command(
@@ -135,28 +157,37 @@ export function ApplicationPanel({
           确认简历
         </button>
       </div>
-      <h4>表单答案</h4>
+      </section>
+      <div className="material-section-heading form-section-heading">
+      <div>
+        <h4>申请表填写</h4>
+        <p>检查已有答案，补齐缺少的信息。</p>
+      </div>
       <button
+        className="outline"
         disabled={busy || ended}
         onClick={() => {
           setEditing('questions');
           setValue('');
         }}
       >
-        补充表单问题
+        添加表单问题
       </button>
+      </div>
       {state.applicationV2?.proposals
         .filter((p) => p.taskId === task.id && p.status === 'OPEN')
         .map((p) => (
-          <section key={p.id}>
-            <h4>补充字段提案</h4>
-            {p.fields.map((f) => (
-              <p key={f.id}>
+          <section className="field-proposal" key={p.id}>
+            <h4>发现 {p.fields.length} 个待添加的问题</h4>
+            <ul>{p.fields.map((f) => (
+              <li key={f.id}>
                 {f.label}
                 {f.required ? '（必填）' : '（选填）'}
-              </p>
-            ))}
+              </li>
+            ))}</ul>
+            <div className="material-actions">
             <button
+              className="solid"
               disabled={busy}
               onClick={() =>
                 void act(() =>
@@ -168,9 +199,10 @@ export function ApplicationPanel({
                 )
               }
             >
-              确认补充字段
+              添加这些问题
             </button>
             <button
+              className="outline"
               disabled={busy}
               onClick={() =>
                 void act(() =>
@@ -182,31 +214,74 @@ export function ApplicationPanel({
                 )
               }
             >
-              保留原字段
+              暂不添加
             </button>
+            </div>
           </section>
         ))}
-      {material.formFields.map((f) => (
-        <section key={f.id}>
-          <strong>
-            {f.label}
-            {f.required ? '（必填）' : '（选填）'}
-          </strong>
-          <p className="prewrap">{f.answer || '尚未填写'}</p>
-          <p>
-            {f.status === 'CONFIRMED' ? '已确认' : f.status === 'MISSING' ? '待补充' : '草稿'}
-            {f.missingReasons.length ? ` · ${f.missingReasons.join('；')}` : ''}
-          </p>
-          <div className="choices">
-            <button
+      {!!material.formFields.length && (
+        <div className="field-filters" role="group" aria-label="筛选填写进度">
+          {([
+            ['ALL', '全部'], ['MISSING', '待补充'], ['DRAFT', '待确认'], ['CONFIRMED', '已确认'],
+          ] as const).map(([filter, label]) => (
+            <button key={filter} aria-pressed={fieldFilter === filter}
+              onClick={() => setFieldFilter(filter)}>
+              {label}<span>{material.formFields.filter((f) => filter === 'ALL' || f.status === filter).length}</span>
+            </button>
+          ))}
+        </div>
+      )}
+      {!material.formFields.length && <p className="material-empty">还没有表单问题。添加申请页面上的问题后，在这里检查和补充答案。</p>}
+      {!!material.formFields.length && !material.formFields.some((f) => fieldFilter === 'ALL' || f.status === fieldFilter) &&
+        <p className="material-empty">这一类暂时没有需要处理的内容。</p>}
+      <div className="form-field-grid">
+      {material.formFields.filter((f) => fieldFilter === 'ALL' || f.status === fieldFilter).map((f) => (
+        <section className={`form-field-card ${f.status.toLowerCase()}`} key={f.id}>
+          <div className="field-card-heading">
+            <h5>{f.label}<span className="field-required">{f.required ? '必填' : '选填'}</span></h5>
+            <span className={`field-status ${f.status.toLowerCase()}`}>
+              {f.status === 'CONFIRMED' ? '已确认' : f.status === 'MISSING' ? '待补充' : '待确认'}
+            </span>
+          </div>
+          {f.type === 'CHOICE' && f.choices.length ? (
+            f.choices.length <= 6 ? (
+              <div className="field-choice-options" role="group" aria-label={f.label}>
+                {f.choices.map((choice) => (
+                  <button key={choice} aria-pressed={f.answer === choice} disabled={busy || ended}
+                    onClick={() => void act(() => client.editField(material.id, material.version, f.id, f.version, choice))}>
+                    {choice}
+                  </button>
+                ))}
+              </div>
+            ) : (
+              <label className="field-choice-select">
+                <span>选择答案</span>
+                <select aria-label={f.label} value={f.answer} disabled={busy || ended}
+                  onChange={(e) => {
+                    const answer = e.target.value;
+                    void act(() => client.editField(material.id, material.version, f.id, f.version, answer));
+                  }}>
+                  <option value="">请选择</option>
+                  {f.choices.map((choice) => <option key={choice} value={choice}>{choice}</option>)}
+                </select>
+              </label>
+            )
+          ) : <p className={`field-answer prewrap${f.answer ? '' : ' empty'}`}>{f.answer || '请补充这一项'}</p>}
+          {!!f.missingReasons.length && <p className="field-hint">{f.missingReasons.join('；')}</p>}
+          <div className="field-card-actions">
+            {f.type !== 'CHOICE' || !f.choices.length ? <button
+              className="outline"
               disabled={busy || ended}
               onClick={() => {
                 setEditing(f.id);
                 setValue(f.answer);
               }}
             >
-              编辑答案
-            </button>
+              {f.answer ? '修改' : '补充'}
+            </button> : <span className="field-choice-note">选择后保存为草稿</span>}
+            {f.answer && <details className="field-more">
+            <summary aria-label={`${f.label}的更多操作`}>更多</summary>
+            <div className="field-more-actions">
             <button
               disabled={busy || !f.answer}
               onClick={() =>
@@ -233,11 +308,14 @@ export function ApplicationPanel({
                 )
               }
             >
-              确认此项
+              确认答案
             </button>
+            </div>
+            </details>}
           </div>
         </section>
       ))}
+      </div>
       {review && (
         <section>
           <h4>网页实际审阅 · {review.status}</h4>
@@ -283,6 +361,7 @@ export function ApplicationPanel({
           <div className="choices">
             {card.options.map((o) => (
               <button
+                className={o.requiresConfirmation ? 'solid' : 'outline'}
                 key={o.id}
                 disabled={busy || ended || Date.now() >= Date.parse(card.expiresAt)}
                 onClick={() =>
@@ -318,23 +397,18 @@ export function ApplicationPanel({
           <h3>输入邮箱验证码</h3>
           <input aria-label="邮箱验证码" type="password" autoComplete="off" maxLength={128}
             value={code} onChange={e => setCode(e.target.value)} disabled={busy} />
-          <button disabled={busy || !code} onClick={() => {
-            if (verificationBusy.current) return;
+          <button className="solid" disabled={busy || !code.trim() || !submitVerification} onClick={() => {
             const secret = code;
             setCode('');
             setVerificationError('');
-            verificationBusy.current = true;
-            void act(async () => {
-              try { return await client.verification(task.id, challengeId, secret); }
-              finally { verificationBusy.current = false; }
-            });
+            void submitVerification?.(secret);
           }}>验证并继续提交</button>
           {verificationError && <p className="missing">{verificationError}</p>}
         </section>
       )}
       {review && !ended && (
-        <button disabled={busy} onClick={() => {
-          if (verificationBusy.current) return;
+        <button className="outline" disabled={busy} onClick={() => {
+          if (verificationBusy.current || verificationBusy.sending) return;
           verificationBusy.current = true;
           void act(async () => {
             try { return await client.verifyBrowserSubmission(task.id); }
@@ -342,22 +416,49 @@ export function ApplicationPanel({
           });
         }}>我已在浏览器完成，核实结果</button>
       )}
-      {!ended && (
+      {!ended && card && Date.now() >= Date.parse(card.expiresAt) && <p className="field-hint">审阅已到期，先复验</p>}
+      {!ended && taskWork && ['WAITING_INPUT', 'FAILED', 'QUEUED', 'RUNNING'].includes(taskWork.status) && (
+        <div className="task-resume-actions">
+        {taskWork.status === 'FAILED' && <p className="field-hint">
+          {taskWork.error === 'VERSION_CONFLICT'
+            ? '申请资料更新过，旧整理批次已失效；重试会按当前资料重新整理。'
+            : '整理已中断，可以重试。'}
+        </p>}
+        {['QUEUED', 'RUNNING'].includes(taskWork.status) ? (
+          <p role="status">{taskWork.status === 'QUEUED' ? '已排队，等待继续整理。' : '正在整理申请资料…'}</p>
+        ) : <>
         <button
+          className="outline"
           disabled={busy}
-          onClick={() =>
-            void act(() => client.command(`tasks/${task.id}/resume-browser`, {}, task.version))
-          }
+          onClick={() => {
+            setTaskActionMessage('');
+            void act(async () => {
+              try {
+                const output = taskWork.status === 'FAILED'
+                  ? await client.command(`work-items/${taskWork.id}/retry`, {}, taskWork.version)
+                  : await client.command(`tasks/${task.id}/resume-browser`, {}, task.version);
+                setTaskActionMessage('已排队，等待继续整理。');
+                return output;
+              } catch (error) {
+                setTaskActionMessage(error instanceof Error ? error.message : '未能继续，请重试。');
+                throw error;
+              }
+            });
+          }}
         >
-          {card && Date.now() >= Date.parse(card.expiresAt)
-            ? '审阅已到期，先复验'
-            : '已补充或接管完成，继续核对'}
+          {taskWork.status === 'FAILED' ? '重试整理' : card && Date.now() >= Date.parse(card.expiresAt)
+            ? '重新核对'
+            : '继续核对'}
         </button>
+        </>}
+        {taskActionMessage && !['QUEUED', 'RUNNING'].includes(taskWork.status) && <p role="status">{taskActionMessage}</p>}
+        </div>
       )}
       {confirm && card && (
         <Modal title="确认并授权提交本次申请" onClose={() => setConfirm(false)}>
           <p>按上方实际网页答案和附件提交一次。只有网站确认成功后才记为已投递。</p>
           <button
+            className="solid"
             disabled={busy || Date.now() >= Date.parse(card.expiresAt)}
             onClick={() =>
               void act(async () => {
@@ -385,8 +486,20 @@ export function ApplicationPanel({
           }
           onClose={() => setEditing(undefined)}
         >
-          <textarea rows={12} value={value} onChange={(e) => setValue(e.target.value)} />
+          <label>
+            {editingField?.label ?? (editing === 'resume' ? '简历正文' : '粘贴申请页面上的问题')}
+            {editingField?.type === 'CHOICE' ? (
+              <select value={value} onChange={(e) => setValue(e.target.value)}>
+                <option value="">请选择</option>
+                {editingField.choices.map((choice) => <option key={choice} value={choice}>{choice}</option>)}
+              </select>
+            ) : (
+              <textarea rows={editingField ? 4 : 12} value={value} onChange={(e) => setValue(e.target.value)} />
+            )}
+          </label>
+          {!!editingField?.missingReasons.length && <p>{editingField.missingReasons.join('；')}</p>}
           <button
+            className="solid"
             disabled={busy}
             onClick={() =>
               void act(async () => {

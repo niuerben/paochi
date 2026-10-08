@@ -43,6 +43,11 @@ export class TanStackModel implements ModelPort {
     let inputTokens = 0;
     let outputTokens = 0;
     let modelError: string | undefined;
+    let finishReason: string | null = null;
+    let wireDone = false;
+    let wireInvalid = false;
+    let wireText = '';
+    const wireCalls = new Map<number, ToolCall>();
     const config = { ...this.config };
     const revision = this.revision;
     const isArkDeepSeek =
@@ -55,6 +60,38 @@ export class TanStackModel implements ModelPort {
           baseURL: config.baseUrl ?? 'https://api.openai.com/v1',
           api: 'chat-completions',
           maxRetries: 0,
+          fetch: async (url, options) => {
+            const response = await fetch(url, options);
+            if (!response.body || !response.headers.get('content-type')?.includes('text/event-stream')) return response;
+            let buffer = '';
+            const decoder = new TextDecoder();
+            return new Response(response.body.pipeThrough(new TransformStream({
+              transform(chunk, controller) {
+                controller.enqueue(chunk);
+                buffer += decoder.decode(chunk, { stream: true });
+                const lines = buffer.split('\n'); buffer = lines.pop() ?? '';
+                for (const line of lines) {
+                  if (!line.startsWith('data:')) continue;
+                  const raw = line.slice(5).trim();
+                  if (raw === '[DONE]') { wireDone = true; continue; }
+                  try {
+                    const data = JSON.parse(raw);
+                    if (data.usage) { inputTokens = data.usage.prompt_tokens ?? inputTokens; outputTokens = data.usage.completion_tokens ?? outputTokens; }
+                    const choice = data.choices?.[0];
+                    if (choice?.finish_reason) finishReason = choice.finish_reason;
+                    if (typeof choice?.delta?.content === 'string') wireText += choice.delta.content;
+                    for (const part of choice?.delta?.tool_calls ?? []) {
+                      const call = wireCalls.get(part.index) ?? { id: '', type: 'function', function: { name: '', arguments: '' } };
+                      if (part.id) call.id = part.id;
+                      if (part.function?.name) call.function.name += part.function.name;
+                      if (part.function?.arguments) call.function.arguments += part.function.arguments;
+                      wireCalls.set(part.index, call);
+                    }
+                  } catch { wireInvalid = true; }
+                }
+              },
+            })), { status: response.status, statusText: response.statusText, headers: response.headers });
+          },
         }),
         messages: input.messages.map((m) => ({
           role: m.role,
@@ -68,7 +105,7 @@ export class TanStackModel implements ModelPort {
         abortController: controller,
         agentLoopStrategy: maxIterations(1),
         modelOptions: {
-          max_completion_tokens: 2500,
+          max_completion_tokens: input.maxOutputTokens ?? 8192,
           ...(isArkDeepSeek ? { thinking: { type: 'disabled' } } : {}),
         },
         tools: input.tools.map((t) =>
@@ -81,8 +118,8 @@ export class TanStackModel implements ModelPort {
               calls = info.toolCalls;
             },
             onUsage: (_ctx, u) => {
-              inputTokens = u.promptTokens ?? 0;
-              outputTokens = u.completionTokens ?? 0;
+              inputTokens = u.promptTokens ?? inputTokens;
+              outputTokens = u.completionTokens ?? outputTokens;
             },
           },
         ],
@@ -96,9 +133,13 @@ export class TanStackModel implements ModelPort {
           input.onEvent(e as { type: string });
       }
       input.signal.throwIfAborted();
-      if (modelError) throw new Error(modelError);
+      if (wireCalls.size) calls = [...wireCalls.values()];
+      if (wireText) text = wireText;
+      if (modelError && !calls.length && !text) throw new Error(modelError);
       if (!text && !calls.length) throw new Error('模型未返回内容或工具调用');
       return {
+        finishReason,
+        streamCompleted: wireDone && finishReason !== null && !wireInvalid,
         message: {
           role: 'assistant',
           content: text || null,
@@ -129,7 +170,7 @@ export class TanStackModel implements ModelPort {
         this.ready = false;
         this.connectionError = connectionError;
       }
-      throw new DomainError('MODEL_CONNECTION_FAILED', connectionError, 502);
+      throw new DomainError(status ? 'MODEL_CONNECTION_FAILED' : 'MODEL_NETWORK_FAILED', connectionError, 502);
     } finally {
       input.signal.removeEventListener('abort', abort);
     }

@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { id } from '../common/index.js';
+import { formBatchReceiptSchema } from '../materials/form-batch.js';
 import {
   formFieldDefinitionSchema,
   structuredArtifactSchema,
@@ -16,6 +17,37 @@ const context = {
 };
 /** Candidate definitions deliberately excluded from live toolSpecs until execution is implemented. */
 export const materialToolSpecs = {
+  get_form_field_batch: {
+    description: '获取固定网页快照的下一批字段；先 DEFINE 完整映射，再 ANSWERS 保存答案。不重新读取浏览器。',
+    input: z.object({ ...context, formSnapshotId: id, phase: z.enum(['DEFINE', 'ANSWERS']) }),
+    output: formBatchReceiptSchema.extend({
+      taskVersion: z.number().int().positive(), artifactId: id, formSnapshotId: id,
+      fields: z.array(z.object({
+        id, label: z.string(), type: z.enum(['TEXT', 'URL', 'CHOICE']), required: z.boolean(),
+        category: z.enum(['FACT', 'PREFERENCE', 'NARRATIVE']).optional(), fieldVersion: z.number().int().positive().optional(),
+        choices: z.array(z.string()), choiceCount: z.number().int(), answer: z.string().optional(),
+        maxLength: z.number().optional(), numeric: z.unknown().optional(),
+      })),
+    }), write: true,
+  },
+  define_form_fields_batch: {
+    description: '仅提交当前批次字段 ID 与分类，原始网页定义由服务端补齐；全部完成后一次应用。',
+    input: z.object({ ...context, batchId: id, cursor: z.number().int().nonnegative(),
+      fields: z.array(z.object({ id, category: z.enum(['FACT', 'PREFERENCE', 'NARRATIVE']) })).min(1).max(8) }),
+    output: formBatchReceiptSchema, write: true,
+  },
+  get_form_field_choices: {
+    description: '仅查询当前观察快照中的选项，长列表按文本过滤、分页，不代表网站全部选项。',
+    input: z.object({ taskId: id, batchId: id, fieldId: id, query: z.string().max(300).default(''), offset: z.number().int().nonnegative().default(0) }),
+    output: z.object({ choices: z.array(z.string()), total: z.number().int(), nextOffset: z.number().int().nullable() }), write: false,
+  },
+  save_form_answers_batch: {
+    description: '整批保存当前字段答案草稿或缺失原因，返回简短进度；失败不部分写入。',
+    input: z.object({ ...context, batchId: id, cursor: z.number().int().nonnegative(),
+      answers: z.array(z.object({ fieldId: id, fieldVersion: z.number().int().positive(), answer: formAnswerTextSchema,
+        evidenceIds: z.array(id), responseIds: z.array(id).default([]), missingReasons: z.array(z.string().min(1).max(1000)).max(30).default([]) })).min(1).max(8) }),
+    output: formBatchReceiptSchema, write: true,
+  },
   get_material_context: {
     description: '读取当前任务简历正文、表单字段、逐项版本和缺失项，不读取其他任务材料。',
     input: z.object({ taskId: id }),

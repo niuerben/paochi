@@ -1,4 +1,4 @@
-import { mkdtemp, rm, mkdir, writeFile } from 'node:fs/promises';
+import { mkdtemp, rm, mkdir, writeFile, readFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { basename, dirname, join, resolve } from 'node:path';
 import { createRequire } from 'node:module';
@@ -24,11 +24,7 @@ await mkdir(output, { recursive: true });
 const progress = { requestedUrl: url, submitRequested: submit, stages: [], network: [], responses: [], authorized: false, submissionToolsCalled: false };
 const terminal = interactive ? createInterface({ input: process.stdin, output: process.stdout }) : undefined;
 const persist = () => writeFile(reportPath, JSON.stringify(progress, null, 2));
-const resumeText = 'MOCK ACCEPTANCE TEST\nFICTIONAL TEST APPLICATION - NOT A REAL CANDIDATE\n\n' +
-  'Name: Mock Acceptance Test\nEmail: mock-acceptance@example.invalid\n\n' +
-  'Purpose\nSynthetic resume for browser adapter, PDF upload, review and submission verification. Please disregard this test application.\n\n' +
-  'Synthetic skills\nTypeScript, SQLite, browser automation and integration testing.\n' +
-  'No employment history, degree, citizenship, clearance or work authorization is claimed.\n';
+const resumeText = await readFile(new URL('../tests/fixtures/mock-resume.txt', import.meta.url), 'utf8');
 const original = chromium.launchPersistentContext.bind(chromium);
 let context;
 chromium.launchPersistentContext = async (path, options) => {

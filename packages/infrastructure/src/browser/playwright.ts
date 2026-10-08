@@ -399,22 +399,23 @@ export class PlaywrightBrowser implements BrowserPort {
             (!e.getClientRects().length && e.type !== 'file')
           )
             return null;
-          const identity = (value: object) => {
+          // Object methods stay self-contained when tsx preserves function names.
+          const { identity } = { identity(value: object) {
             let key = registry.ids.get(value);
             if (!key) {
               key = ++registry.next;
               registry.ids.set(value, key);
             }
             return key;
-          };
+          } };
           const tag = e.tagName.toLowerCase();
-          const labelText = (label: HTMLLabelElement) => {
+          const { labelText } = { labelText(label: HTMLLabelElement) {
             const copy = label.cloneNode(true) as HTMLLabelElement;
             copy
               .querySelectorAll('input,textarea,select,button')
               .forEach((control) => control.remove());
             return copy.textContent?.trim() || '';
-          };
+          } };
           const uploadLabel = e.type === 'file' && e.id ? document.getElementById(`upload-label-${e.id}`)?.textContent?.trim() : undefined;
           const label = uploadLabel || (e.labels?.length
             ? [...e.labels].map(labelText).join(' ')
@@ -430,8 +431,9 @@ export class PlaywrightBrowser implements BrowserPort {
             e.type === 'radio' && e.name
               ? `radio:${e.form ? identity(e.form) : 0}:${e.name}:${members.map(identity).join(',')}`
               : String(identity(uploadOwner || e));
-          const memberLabel = (r: HTMLInputElement) =>
-            r.labels?.[0] ? labelText(r.labels[0]) : r.getAttribute('aria-label') || r.value;
+          const { memberLabel } = { memberLabel(r: HTMLInputElement) {
+            return r.labels?.[0] ? labelText(r.labels[0]) : r.getAttribute('aria-label') || r.value;
+          } };
           const choices =
             tag === 'select'
               ? [...(node as HTMLSelectElement).options].map((o) => o.label)
@@ -969,34 +971,44 @@ export class PlaywrightBrowser implements BrowserPort {
         }, input.code);
         if (!valid) fail('VERIFICATION_CODE_INVALID', '验证码格式不符合网页要求');
         await target.input.fill(input.code);
+        const selector = 'form#application_form button[type=submit],form#application_form input[type=submit],form#application-form button[type=submit],form[data-testid=application-form] button[type=submit]';
+        try {
+          const ready = await target.frame.waitForFunction(selector => [...document.querySelectorAll(selector)]
+            .filter(node => { const e = node as HTMLButtonElement;
+              return e.checkVisibility() && !e.disabled && /submit|apply|提交|申请/i.test(e.textContent || e.value);
+            }).length === 1, selector, { timeout: 10000 });
+          await ready.dispose();
+        } catch {
+          if (s.page.isClosed()) fail('BROWSER_SESSION_CLOSED', '浏览器会话已关闭');
+          fail('VERIFICATION_INTERRUPTED', '网站尚未允许提交，本次未点击，请检查页面后重试');
+        }
         await verify();
-        const buttons = target.frame.locator('form#application_form button[type=submit],form#application_form input[type=submit],form#application-form button[type=submit],form[data-testid=application-form] button[type=submit]');
+        const buttons = target.frame.locator(selector);
         const enabled: ElementHandle[] = [];
         for (const button of await buttons.elementHandles()) {
           if (await button.evaluate(node => { const e = node as HTMLButtonElement; return e.checkVisibility() && !e.disabled && /submit|apply|提交|申请/i.test(e.textContent || e.value); })) enabled.push(button);
           else await button.dispose();
         }
-        if (enabled.length !== 1) { await Promise.all(enabled.map(e => e.dispose())); fail('VERIFICATION_CODE_INVALID', '验证码未通过网页校验'); }
+        if (enabled.length !== 1) { await Promise.all(enabled.map(e => e.dispose())); fail('VERIFICATION_INTERRUPTED', '网站尚未允许提交，本次未点击，请检查页面后重试'); }
         try {
           signal.throwIfAborted(); beforeClick(); clicked = true;
           const destination = new URL(s.submissionUrl ?? input.binding.pageUrl);
           const response = s.page.waitForResponse(r => r.request().method() === 'POST' &&
-            this.allowed(r.url(), s.hosts) && new URL(r.url()).pathname === destination.pathname, { timeout: 10000 });
+            this.allowed(r.url(), s.hosts) && new URL(r.url()).pathname === destination.pathname, { timeout: 20000 });
           // Attach a rejection handler before clicking, including on click failures.
           const received = response.catch(() => undefined);
           await enabled[0].click({ timeout: 10000 });
-          const reply = await received;
-          if (!reply) fail('VERIFICATION_INTERRUPTED', '未能确认验证请求结果');
-          if ([400, 428].includes(reply.status())) {
-            await s.page.waitForFunction(() => [...document.querySelectorAll('[role=alert]')].some(e => e.checkVisibility() && !!e.textContent?.trim()) ||
-              /(?:verification|security) code (?:was |has been )?sent/i.test(document.body.innerText), undefined, { timeout: 10000 });
-            if (await this.verificationTarget(s)) fail('VERIFICATION_REJECTED', '网站要求重新输入验证码');
-          }
           // AJAX submissions may finish after click resolves. Wait for a visible
           // outcome without returning any website text or secret to the caller.
-          await s.page.waitForFunction(() => /\/confirmation\/?$/.test(location.pathname) ||
+          const outcome = s.page.waitForFunction(() => /\/confirmation\/?$/.test(location.pathname) ||
             [...document.querySelectorAll('#application_confirmation,[data-testid=application-confirmation],#application_error,[data-testid=application-rejection]')]
-              .some(e => e.checkVisibility() && !!e.textContent?.trim()), undefined, { timeout: 10000 });
+              .some(e => e.checkVisibility() && !!e.textContent?.trim()), undefined, { timeout: 20000 })
+            .then(handle => handle.dispose());
+          await Promise.race([outcome, received.then(async reply => {
+            if (reply && [400, 428].includes(reply.status()) && await this.verificationTarget(s))
+              fail('VERIFICATION_REJECTED', '网站要求重新输入验证码');
+            return outcome;
+          })]);
         }
         finally { await enabled[0].dispose().catch(() => {}); }
       } catch (error) {
@@ -1023,7 +1035,9 @@ export class PlaywrightBrowser implements BrowserPort {
         if (!((actual.host === expected.host && [path, `${path}/confirmation`].includes(actual.pathname.replace(/\/$/, ''))) ||
           (submission && actual.host === submission.host && actual.pathname === submission.pathname))) continue;
         const observations = await frame.evaluate(() => {
-          const read = (selector: string) => [...document.querySelectorAll(selector)].filter(e => e.getClientRects().length > 0).map(e => e.textContent?.trim() || '').filter(Boolean);
+          const { read } = { read(selector: string) {
+            return [...document.querySelectorAll(selector)].filter(e => e.getClientRects().length > 0).map(e => e.textContent?.trim() || '').filter(Boolean);
+          } };
           const verification = [...document.querySelectorAll('input')].some(node => { const e = node as HTMLInputElement;
             return e.autocomplete === 'one-time-code' || /security[\s_-]*code|verification[\s_-]*code/i.test([e.id, e.name, e.getAttribute('aria-label'), ...[...(e.labels ?? [])].map(l => l.textContent)].join(' ')); });
           const success = read('#application_confirmation,[data-testid=application-confirmation]');

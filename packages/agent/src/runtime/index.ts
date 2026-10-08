@@ -1,6 +1,8 @@
 import type { CareerService } from '../../../application/src/services/career.js';
 import { meta, now } from '../../../application/src/services/career.js';
-import type { ModelPort, ModelEvent } from '../../../application/src/ports/model.js';
+import type { ModelPort, ModelEvent, ModelResult } from '../../../application/src/ports/model.js';
+import { applicationV2ToolSpecs } from '../../../application/src/services/application-v2.js';
+import { toolSpecs } from '../../../contracts/src/tools/index.js';
 import type {
   WorkItem,
   Run,
@@ -106,6 +108,7 @@ export class AgentRuntime {
     let modelCalls = 0;
     let toolCalls = 0;
     let text = '';
+    const versionConflictRecoveryMessage = 'VERSION_CONFLICT_RECOVERY_USED: 本次版本冲突恢复已使用。先调用 get_form_field_batch，使用当前引用获取批次后重新生成操作，不得替换旧调用的版本号直接重放写入。';
     const v2 = w.subject.kind === 'task' && this.service.applicationV2?.isV2(w.subject.id);
     const assert = () => {
       signal.throwIfAborted();
@@ -134,7 +137,8 @@ export class AgentRuntime {
     const yieldRun = () => {
       store.transaction(() => {
         store.put('run', { ...this.service.require('run', r.id), status: 'SUCCEEDED', modelCalls, toolCalls, finishedAt: now() });
-        store.put('workItem', { ...this.service.require('workItem', w.id), status: 'QUEUED', leaseUntil: undefined });
+        const current = this.service.require('workItem', w.id);
+        store.put('workItem', { ...current, status: 'QUEUED', attempts: Math.max(0, current.attempts - 1), leaseUntil: undefined });
       });
       fire({ type: 'RUN_FINISHED', result: { status: 'QUEUED' } });
     };
@@ -151,9 +155,13 @@ export class AgentRuntime {
         toolCalls = 0;
         if (cp.phase === 'WAITING_INPUT') {
           context = buildContext(this.service, w).system;
+          const data = v2 ? this.service.applicationV2!.contextData(w.subject.id) : undefined;
           messages = [
             ...messages,
-            { role: 'user', content: JSON.stringify(w.payload.response ?? w.payload) },
+            { role: 'user', content: JSON.stringify(v2 ? { input: w.payload.response ?? w.payload,
+              currentReferences: { taskId: w.subject.id, taskVersion: this.service.require('task', w.subject.id).version,
+                ...(data?.material ? { artifactId: data.material.id, artifactVersion: data.material.version } : {}),
+                ...(data?.observation ? { formSnapshotId: data.observation.id } : {}) } } : w.payload.response ?? w.payload) },
           ];
           modelCalls = 0;
           toolCalls = 0;
@@ -164,10 +172,12 @@ export class AgentRuntime {
           this.service.startPreparation(w.subject.id);
         }
         context = buildContext(this.service, w).system;
+        const subject = w.subject.kind === 'task'
+          ? { ...w.subject, version: this.service.require('task', w.subject.id).version } : w.subject;
         messages = [
           {
             role: 'user',
-            content: JSON.stringify({ reason: w.reason, payload: w.payload, subject: w.subject }),
+            content: JSON.stringify({ reason: w.reason, payload: w.payload, subject }),
           },
         ];
         checkpoint('MODEL');
@@ -179,6 +189,7 @@ export class AgentRuntime {
           fire({ type: 'RUN_FINISHED', result: { status: 'WAITING_INPUT' } }); return;
         }
         if (cp?.phase === 'TOOLS' && cp.pendingCalls.length) {
+          const singlePendingCall = cp.pendingCalls.length === 1;
           for (const call of cp.pendingCalls) {
             assert();
             if (toolCalls >= 8) {
@@ -203,6 +214,7 @@ export class AgentRuntime {
                 error: {
                   code: e instanceof DomainError ? e.code : 'TOOL_FAILED',
                   message: e instanceof Error ? e.message : '工具失败',
+                  ...(e instanceof DomainError && e.currentVersion !== undefined ? { currentVersion: e.currentVersion } : {}),
                 },
               };
             }
@@ -212,6 +224,11 @@ export class AgentRuntime {
               ...messages,
               { role: 'tool', content: JSON.stringify(result), tool_call_id: call.id },
             ];
+            const batchFailure = v2 && ['get_form_field_batch', 'define_form_fields_batch', 'get_form_field_choices', 'save_form_answers_batch'].includes(call.name) &&
+              result && typeof result === 'object' && 'ok' in result && result.ok === false
+              ? (result as unknown as { error: { code: string; message: string } }).error : undefined;
+            const recoverVersionConflict = batchFailure?.code === 'VERSION_CONFLICT' && singlePendingCall &&
+              !messages.some(m => m.role === 'user' && m.content === versionConflictRecoveryMessage);
             store.transaction(() => {
               const failed =
                 !!result && typeof result === 'object' && 'ok' in result && result.ok === false;
@@ -221,6 +238,10 @@ export class AgentRuntime {
                 output: result,
               });
               const remaining = cp!.pendingCalls.filter((c) => c.id !== call.id);
+              if (recoverVersionConflict) {
+                context = buildContext(this.service, this.service.require('workItem', w.id)).system;
+                messages = [...messages, { role: 'user', content: versionConflictRecoveryMessage }];
+              }
               checkpoint(remaining.length ? 'TOOLS' : 'MODEL', remaining);
             });
             fire({
@@ -229,6 +250,13 @@ export class AgentRuntime {
               messageId: step.id,
               content: JSON.stringify(result),
             });
+            if (recoverVersionConflict) break;
+            if (['get_form_field_batch', 'define_form_fields_batch', 'get_form_field_choices', 'save_form_answers_batch'].includes(call.name) &&
+              result && typeof result === 'object' && 'ok' in result && result.ok === false) {
+              const failure = (result as unknown as { error: { code: string; message: string } }).error;
+              checkpoint('MODEL');
+              throw new DomainError(failure.code, failure.message);
+            }
           }
           const waiting = store
             .list('card')
@@ -258,19 +286,26 @@ export class AgentRuntime {
           input: { messageCount: messages.length },
         });
         modelCalls++;
+        const batch = v2 ? this.service.applicationV2!.contextData(w.subject.id).batch : undefined;
         const result = await this.model.complete({
-          messages,
+          messages: batch?.status === 'OPEN' ? messages.map((m, index) => m.role === 'tool' && index < messages.length - 1 &&
+            !(index === messages.length - 2 && messages.at(-1)?.content === versionConflictRecoveryMessage)
+            ? { ...m, content: JSON.stringify({ stored: true, toolCallId: m.tool_call_id, instruction: '使用当前批次上下文和回执版本' }) } : m) : messages,
           system: context,
           runId: r.id,
           sessionId: r.sessionId,
           signal,
           tools: this.tools.definitions(w),
           onEvent: fire,
+          maxOutputTokens: batch?.status === 'OPEN' ? batch.maxOutputTokens : 8192,
         });
         assert();
         text = result.message.content ?? '';
+        // Diagnostics must survive a later JSON/schema failure.
         store.transaction(() => {
-          store.put('step', { ...step, status: 'COMPLETED', output: result.message });
+          store.put('step', { ...step, status: 'COMPLETED', output: { ...result.message,
+            finishReason: result.finishReason, streamCompleted: result.streamCompleted,
+            batch: batch && { id: batch.id, cursor: batch.cursor, size: batch.activeIds.length, retries: batch.retries } } });
           store.put('usage', {
             ...meta(),
             runId: r.id,
@@ -280,12 +315,22 @@ export class AgentRuntime {
             attempt: w.attempts,
             failed: false,
           });
+        });
+        let pending: Checkpoint['pendingCalls'];
+        try { pending = this.parseModelResponse(w, result); }
+        catch (error) {
+          const failure = error instanceof DomainError ? error : new DomainError('MODEL_JSON_INVALID', String(error));
+          store.put('step', { ...step, status: 'FAILED', output: { ...result.message, finishReason: result.finishReason,
+            streamCompleted: result.streamCompleted, error: { code: failure.code, message: failure.message },
+            batch: batch && { id: batch.id, cursor: batch.cursor, size: batch.activeIds.length, retries: batch.retries } } });
+          const usage = store.list('usage').filter(u => u.runId === r.id).at(-1);
+          if (usage) store.put('usage', { ...usage, failed: true });
+          if (!this.recoverModelBatch(w, failure)) throw failure;
+          messages = [...messages, { role: 'user', content: `${failure.code}: 当前批次未执行。读取 get_form_field_batch 获取当前批次后重新调用写入工具，勿只返回说明文字。` }];
+          checkpoint('MODEL'); continue;
+        }
+        store.transaction(() => {
           messages = [...messages, result.message];
-          const pending = (result.message.tool_calls ?? []).map((c) => ({
-            id: c.id,
-            name: c.function.name,
-            input: JSON.parse(c.function.arguments),
-          }));
           checkpoint(pending.length ? 'TOOLS' : 'DONE', pending);
         });
         if (!result.message.tool_calls?.length) break;
@@ -310,7 +355,7 @@ export class AgentRuntime {
       });
       fire({ type: 'RUN_FINISHED' });
     } catch (e) {
-      const error = e instanceof Error ? e.message : '执行失败';
+      const error = e instanceof DomainError && e.code.startsWith('MODEL_') ? `${e.code}: ${e.message}` : e instanceof Error ? e.message : '执行失败';
       for (const step of store
         .list('step')
         .filter((s) => s.runId === r.id && s.status === 'STARTED'))
@@ -348,6 +393,46 @@ export class AgentRuntime {
         });
       fire({ type: 'RUN_ERROR', message: error });
     }
+  }
+  private parseModelResponse(w: WorkItem, result: ModelResult): Checkpoint['pendingCalls'] {
+    if (result.finishReason === 'length') throw new DomainError('MODEL_OUTPUT_TRUNCATED', '模型输出达到额度，未执行工具');
+    if (result.finishReason === 'content_filter') throw new DomainError('MODEL_CONTENT_FILTERED', '模型输出被上游过滤，未执行工具');
+    if (result.streamCompleted === false) throw new DomainError('MODEL_STREAM_INCOMPLETE', '模型流未正常完成，未执行工具');
+    const names = this.tools.definitions(w).map(t => t.name as string);
+    const ids = new Set<string>();
+    const pending = (result.message.tool_calls ?? []).map(c => {
+      let input: unknown;
+      try { input = JSON.parse(c.function.arguments); }
+      catch (error) { throw new DomainError('MODEL_JSON_INVALID', `${c.function.name}: 参数长度 ${c.function.arguments.length}; ${error instanceof Error ? error.message : String(error)}`); }
+      if (!names.includes(c.function.name) || ids.has(c.id)) throw new DomainError('TOOL_NOT_ALLOWED', '模型工具未获允许或调用 ID 重复');
+      ids.add(c.id);
+      const spec = c.function.name in applicationV2ToolSpecs ? applicationV2ToolSpecs[c.function.name as keyof typeof applicationV2ToolSpecs]
+        : toolSpecs[c.function.name as keyof typeof toolSpecs];
+      const parsed = spec.input.safeParse(input);
+      if (!parsed.success) throw new DomainError('MODEL_TOOL_VALIDATION_FAILED', `${c.function.name}: ${parsed.error.message}`);
+      return { id: c.id, name: c.function.name, input: parsed.data };
+    });
+    const b = w.subject.kind === 'task' ? this.service.applicationV2?.contextData(w.subject.id).batch : undefined;
+    if (b?.status === 'OPEN' && !pending.length) throw new DomainError('MODEL_TOOL_REQUIRED', '当前批次尚未完成，模型未调用工具');
+    return pending;
+  }
+  private recoverModelBatch(w: WorkItem, error: DomainError) {
+    if (!['MODEL_OUTPUT_TRUNCATED', 'MODEL_JSON_INVALID', 'MODEL_TOOL_REQUIRED'].includes(error.code) || w.subject.kind !== 'task') return false;
+    const app = this.service.applicationV2;
+    const b = app?.contextData(w.subject.id).batch;
+    if (!app || !b || b.status !== 'OPEN') return false;
+    if (b.retries >= 2 || (error.code === 'MODEL_TOOL_REQUIRED' && b.retries > 0)) {
+      b.status = 'FAILED'; app.repository.save('formBatch', b); return false;
+    }
+    if (error.code === 'MODEL_OUTPUT_TRUNCATED' || (error.code === 'MODEL_JSON_INVALID' && b.retries > 0)) {
+      const count = b.activeIds.length || b.size;
+      b.size = Math.min(b.size, count);
+      if (count > 1) b.size = Math.max(1, Math.floor(count / 2));
+      else if (error.code === 'MODEL_OUTPUT_TRUNCATED' && b.maxOutputTokens === 8192) b.maxOutputTokens = 16384;
+      else if (error.code === 'MODEL_OUTPUT_TRUNCATED') { b.status = 'FAILED'; app.repository.save('formBatch', b); return false; }
+      b.activeIds = [];
+    }
+    b.retries++; app.repository.save('formBatch', b); return true;
   }
   private finish(
     w: WorkItem,

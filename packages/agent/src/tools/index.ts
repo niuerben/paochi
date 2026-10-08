@@ -25,6 +25,12 @@ export class ToolRegistry {
       parameters: z.toJSONSchema(toolSpecs[name].input, { io: 'input' }) as Record<string, unknown>,
     }));
     if (v2) for (const [name, spec] of Object.entries(applicationV2ToolSpecs)) definitions.push({ name: name as ToolName, description: spec.description, parameters: z.toJSONSchema(spec.input, { io: 'input' }) as Record<string, unknown> });
+    const batch = v2 ? this.service.applicationV2!.contextData(w.subject.id).batch : undefined;
+    if (batch?.status === 'OPEN') return definitions.filter(t => [
+      'get_form_field_batch', 'get_form_field_choices',
+      batch.phase === 'DEFINE' ? 'define_form_fields_batch' : 'save_form_answers_batch',
+      ...(batch.phase === 'ANSWERS' ? ['present_interaction', 'get_profile', 'list_evidence'] : []),
+    ].includes(t.name));
     return definitions;
   }
   async execute(w: WorkItem, callId: string, name: string, raw: unknown, signal: AbortSignal) {

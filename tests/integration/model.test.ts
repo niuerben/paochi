@@ -110,7 +110,7 @@ it('disables Ark DeepSeek thinking so the small output budget reaches an answer'
     typeof request[1]?.body === 'string' ? request[1].body : await (request[0] as Request).text();
   expect(JSON.parse(requestBody)).toMatchObject({
     thinking: { type: 'disabled' },
-    max_completion_tokens: 2500,
+    max_completion_tokens: 8192,
   });
 });
 it('pauses queued work after a provider 404 instead of retrying every task', async () => {

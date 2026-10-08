@@ -31,6 +31,7 @@ export type Attempt = {
   result?: SubmissionResult;
 };
 export interface ApplicationRecords {
+  formBatch: import('../../../contracts/src/materials/form-batch.js').FormBatch;
   verification: z.infer<typeof verificationRecordSchema>;
   manualSubmission: z.infer<typeof manualSubmissionSchema>;
   material: StructuredArtifact;
