@@ -1,1 +1,0 @@
-{"name":"@paochi/web","version":"1.0.0","private":true,"type":"module","dependencies":{"@paochi/contracts":"workspace:*","@paochi/sdk":"workspace:*","@paochi/ui":"workspace:*","react":"19.3.0","react-dom":"19.3.0","lucide-react":"1.48.0"}}

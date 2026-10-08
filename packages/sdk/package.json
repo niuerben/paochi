@@ -1,9 +1,0 @@
-{
-  "name": "@paochi/sdk",
-  "version": "1.0.0",
-  "private": true,
-  "type": "module",
-  "dependencies": {
-    "@paochi/contracts": "workspace:*"
-  }
-}

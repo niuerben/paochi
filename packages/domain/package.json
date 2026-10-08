@@ -1,9 +1,0 @@
-{
-  "name": "@paochi/domain",
-  "version": "1.0.0",
-  "private": true,
-  "type": "module",
-  "dependencies": {
-    "@paochi/contracts": "workspace:*"
-  }
-}
