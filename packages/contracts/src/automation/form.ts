@@ -1,7 +1,7 @@
 import { z } from 'zod';
-import { id, date } from './common.js';
-import { applicationUrlSchema } from './sources.js';
-import { formFieldDefinitionSchema, formAnswerTextSchema, resumeExportOutput } from './materials.js';
+import { id, date } from '../foundations/common.js';
+import { applicationUrlSchema } from '../career/sources.js';
+import { formFieldDefinitionSchema, formAnswerTextSchema, resumeExportOutput } from '../career/materials.js';
 
 const text = z.string().trim().min(1).max(3000);
 const version = z.number().int().positive();
@@ -363,4 +363,5 @@ export const manualSubmissionSchema = z.object({
   source: z.literal('BROWSER_MANUAL'), status: z.literal('SUCCEEDED'),
   evidence: z.array(submissionEvidenceSchema).min(1).max(20),
 }).refine(value => value.evidence.every(e => e.kind === 'CONFIRMATION_PAGE' || e.kind === 'SITE_RECEIPT'));
+
 

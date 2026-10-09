@@ -4,14 +4,14 @@ import {
   observedApplicationReviewSchema, browserFieldResultSchema, submissionRevalidationSchema,
   submissionAttemptRequestSchema, submissionAttemptDisposition,
   applicationContractBaseline,
-} from '../src/form.js';
+} from '../src/automation/form.js';
 import {
   submissionReviewCardSchema, submissionAuthorizationInteractionSchema, submissionInteractionOutputs,
-} from '../src/interaction.js';
-import { browserApplicationToolSpecs } from '../src/tools.js';
-import { toolSpecs } from '../src/tools.js';
-import { intentSchema, newCardSchema } from '../src/interaction.js';
-import { interactionOutputs } from '../src/api.js';
+} from '../src/automation/interaction.js';
+import { browserApplicationToolSpecs } from '../src/agent/tools.js';
+import { toolSpecs } from '../src/agent/tools.js';
+import { intentSchema, newCardSchema } from '../src/automation/interaction.js';
+import { interactionOutputs } from '../src/system/api.js';
 
 const id = () => crypto.randomUUID();
 const observedAt = '2026-10-07T00:00:00Z';
@@ -196,5 +196,6 @@ describe('raw review data regression', () => {
     expect(mismatch.fields[0]!.observedValue).toBe(' 甲 ');
   });
 });
+
 
 

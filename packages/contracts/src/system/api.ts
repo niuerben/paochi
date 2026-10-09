@@ -1,7 +1,7 @@
 import { z } from 'zod';
-import { date, id, subject } from './common.js';
-import { profileEntrySchema, offerSchema } from './domain.js';
-import { schemas } from './domain.js';
+import { date, id, subject } from '../foundations/common.js';
+import { profileEntrySchema, offerSchema } from '../career/index.js';
+import { schemas } from '../foundations/registry.js';
 export const importProfileInput = z.object({ text: z.string().trim().min(1).max(30000) });
 export const confirmProfileInput = z.object({ entries: z.array(profileEntrySchema).max(100) });
 export const importJobInput = z.object({
@@ -84,7 +84,7 @@ import {
   resumeExportInput,
   resumeExportOutput,
   formFieldCopyOutput,
-} from './materials.js';
+} from '../career/materials.js';
 
 /** Proposed routes, not part of apiOutputs until implemented and activated. */
 export const materialApiContracts = {
@@ -114,9 +114,9 @@ export const materialApiContracts = {
 
 
 
-import { apiResultSchema } from './common.js';
-import { eventSchema } from './events.js';
-import { applicationUrlSchema } from './sources.js';
+import { apiResultSchema } from '../foundations/common.js';
+import { eventSchema } from '../system/events.js';
+import { applicationUrlSchema } from '../career/sources.js';
 
 export const publicDeviceSchema = schemas.device.omit({ tokenHash: true });
 export const taskOpenOutput = z.object({ task: schemas.task, url: applicationUrlSchema });
@@ -252,17 +252,17 @@ export const apiResponseSchema = (route: ApiOutputRoute) => apiResultSchema(apiO
 
 
 
-import { formFieldsProposalSchema } from './materials.js';
+import { formFieldsProposalSchema } from '../career/materials.js';
 import {
   observedApplicationReviewSchema,
   applicationSubmissionResultSchema,
-} from './form.js';
-import { submissionReviewCardSchema } from './interaction.js';
+} from '../automation/form.js';
+import { submissionReviewCardSchema } from '../automation/interaction.js';
 
 
-import { submissionAuthorizationSchema } from './form.js';
-import { applicationRevalidationReceiptSchema } from './form.js';
-import { manualSubmissionSchema } from './form.js';
+import { submissionAuthorizationSchema } from '../automation/form.js';
+import { applicationRevalidationReceiptSchema } from '../automation/form.js';
+import { manualSubmissionSchema } from '../automation/form.js';
 
 export const applicationV2StateSchema = z.object({
   activation: z.literal('ACTIVE'),
@@ -303,4 +303,5 @@ export const applicationV2ApiOutputs = {
   'POST tasks/:id/verify-browser-submission': z.union([applicationSubmissionResultSchema, manualSubmissionSchema,
     z.object({ status: z.literal('UNKNOWN'), reason: z.string() })]),
 };
+
 

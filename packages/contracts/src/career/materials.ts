@@ -1,6 +1,6 @@
 import { z } from 'zod';
-import { base, id } from './common.js';
-import { applicationUrlSchema } from './sources.js';
+import { base, id } from '../foundations/common.js';
+import { applicationUrlSchema } from '../career/sources.js';
 
 /** User-authorized runtime revision; the v2.0 freeze remains a historical baseline. */
 export const formControlPolicy = { revision: '2.1', maxObservedChoices: 1000 } as const;
@@ -303,4 +303,5 @@ export const formBatchReceiptSchema = z.object({
   processed: z.number().int().nonnegative(), total: z.number().int().nonnegative(),
   next: z.boolean(),
 });
+
 

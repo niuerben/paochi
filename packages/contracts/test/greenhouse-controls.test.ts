@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { formFieldDefinitionSchema, formFieldSchema } from '../src/materials.js';
+import { formFieldDefinitionSchema, formFieldSchema } from '../src/career/materials.js';
 
 const field = () => ({ id: crypto.randomUUID(), label: 'Year', required: true,
   category: 'FACT' as const, type: 'TEXT' as const, numeric: { min: 2000, max: 2030, step: 1 } });
@@ -19,5 +19,6 @@ describe('user-authorized Greenhouse control contract revision', () => {
     expect(formFieldDefinitionSchema.safeParse({ ...field(), type: 'URL' }).success).toBe(false);
   });
 });
+
 
 

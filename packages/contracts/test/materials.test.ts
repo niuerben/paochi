@@ -8,11 +8,11 @@ import {
   materialClarificationBindingSchema,
   resumeExportOutput,
   formMaterialPolicy,
-} from '../src/materials.js';
-import { materialToolSpecs } from '../src/tools.js';
-import { materialApiContracts } from '../src/api.js';
-import { toolSpecs } from '../src/tools.js';
-import { apiOutputs } from '../src/api.js';
+} from '../src/career/materials.js';
+import { materialToolSpecs } from '../src/agent/tools.js';
+import { materialApiContracts } from '../src/system/api.js';
+import { toolSpecs } from '../src/agent/tools.js';
+import { apiOutputs } from '../src/system/api.js';
 import { artifactSchema } from '../src/domain.js';
 
 const metadata = () => ({
@@ -312,5 +312,6 @@ describe('file and activation boundaries', () => {
     expect(structuredArtifactSchema.safeParse(old).success).toBe(false);
   });
 });
+
 
 

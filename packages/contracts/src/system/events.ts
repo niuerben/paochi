@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { base, date, id, subject } from './common.js';
+import { base, date, id, subject } from '../foundations/common.js';
 export const policySchema = base.extend({
   timezone: z.string(),
   quietStart: z.number().int().min(0).max(23),
@@ -63,4 +63,5 @@ export const eventSchema = z.object({
   data: z.unknown(),
 });
 export type DomainEvent = z.infer<typeof eventSchema>;
+
 

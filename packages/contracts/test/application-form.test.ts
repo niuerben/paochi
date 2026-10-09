@@ -3,15 +3,15 @@ import {
   applicationFormSnapshotSchema, applicationFillResultSchema, applicationReviewSchema,
   submissionAuthorizationSchema, submissionGateSchema, applicationSubmissionResultSchema,
   browserApplicationPolicy,
-} from '../src/form.js';
+} from '../src/automation/form.js';
 import {
   browserApplicationToolSpecs, browserApplicationToolResultSchema, browserApplicationToolPolicy,
-} from '../src/tools.js';
+} from '../src/agent/tools.js';
 import {
   structuredArtifactSchema, readyResumeSchema, readyMaterialSchema, formMaterialPolicy,
-} from '../src/materials.js';
-import { materialToolSpecs } from '../src/tools.js';
-import { toolSpecs } from '../src/tools.js';
+} from '../src/career/materials.js';
+import { materialToolSpecs } from '../src/agent/tools.js';
+import { toolSpecs } from '../src/agent/tools.js';
 
 const observedAt = '2026-10-07T00:00:00Z';
 const confirmedAt = '2026-10-07T00:01:00Z';
@@ -175,5 +175,6 @@ describe('submission receipts and candidate isolation', () => {
     expect(browserApplicationToolPolicy.workflows).toEqual(['prepare-and-apply']);
   });
 });
+
 
 

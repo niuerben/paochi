@@ -1,8 +1,8 @@
 import { describe, it, expect } from 'vitest';
-import { cardSchema, respondInput } from '../src/interaction.js';
-import { known } from '../src/common.js';
+import { cardSchema, respondInput } from '../src/automation/interaction.js';
+import { known } from '../src/foundations/common.js';
 import { z } from 'zod';
-import { toolSpecs } from '../src/tools.js';
+import { toolSpecs } from '../src/agent/tools.js';
 describe('contracts', () => {
   it('represents unknown separately from false or empty', () => {
     const s = known(z.string());
@@ -26,5 +26,6 @@ describe('contracts', () => {
     );
   });
 });
+
 
 

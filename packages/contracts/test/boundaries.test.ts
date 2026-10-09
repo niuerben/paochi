@@ -5,25 +5,25 @@ import {
   intentSchema,
   interactionSubmissionSchema,
   newCardSchema,
-} from '../src/interaction.js';
+} from '../src/automation/interaction.js';
 import {
   apiOutputs,
   interactionOutputs,
   apiResponseSchema,
   publicDeviceSchema,
   syncEventOutput,
-} from '../src/api.js';
-import { toolFailureSchema, toolResultSchema } from '../src/tools.js';
+} from '../src/system/api.js';
+import { toolFailureSchema, toolResultSchema } from '../src/agent/tools.js';
 import {
   relatedSubjectPaths,
   toolFailureAction,
-} from '../src/policies.js';
+} from '../src/foundations/policies.js';
 import {
   applicationUrlSchema,
   jobSubmissionInput,
   sourceJobOutput,
   sourceReadOutput,
-} from '../src/sources.js';
+} from '../src/career/sources.js';
 import { jobSchema } from '../src/domain.js';
 
 const at = '2026-10-06T12:00:00Z';
@@ -316,5 +316,6 @@ describe('application links and JD ingestion', () => {
     expect(jobSubmissionInput.safeParse(job).success).toBe(false);
   });
 });
+
 
 

@@ -1,16 +1,16 @@
 import { describe, expect, it } from 'vitest';
 import { z } from 'zod';
-import { apiResultSchema, command } from '../src/common.js';
+import { apiResultSchema, command } from '../src/foundations/common.js';
 import {
   bootstrapInput,
   pairInput,
   deviceConnectionOutput,
   pairCodeOutput,
   deliveryAcknowledgeInput,
-} from '../src/api.js';
+} from '../src/system/api.js';
 import { evidenceSchema } from '../src/domain.js';
-import { deliverySchema } from '../src/events.js';
-import { toolSpecs } from '../src/tools.js';
+import { deliverySchema } from '../src/system/events.js';
+import { toolSpecs } from '../src/agent/tools.js';
 import {
   apiPolicy,
   pairingPolicy,
@@ -19,7 +19,7 @@ import {
   recoveryPolicy,
   deliveryPolicy,
   contractErrors,
-} from '../src/policies.js';
+} from '../src/foundations/policies.js';
 
 describe('public API contracts', () => {
   const requestId = crypto.randomUUID();
@@ -227,5 +227,6 @@ describe('delivery acknowledgment contracts', () => {
     expect(contractErrors.DELIVERY_STATE_CONFLICT).toEqual({ status: 409, retryable: false });
   });
 });
+
 
 

@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { date } from './common.js';
+import { date } from '../foundations/common.js';
 
 /** A link may be opened, but this schema does not certify employer ownership. */
 export const applicationUrlSchema = z
@@ -68,4 +68,5 @@ export const jobIngestionPolicy = {
   unchangedContent: 'RETURN_EXISTING_WITHOUT_VERSION_OR_EVENT',
   changedContent: 'INCREMENT_VERSION_INVALIDATE_DEPENDENTS_AND_REASSESS',
 } as const;
+
 

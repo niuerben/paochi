@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { id, subject } from './common.js';
+import { id, subject } from '../foundations/common.js';
 import {
   profileSchema,
   evidenceSchema,
@@ -10,7 +10,7 @@ import {
   offerSchema,
   assessmentSchema,
   profileEntrySchema,
-} from './domain.js';
+} from '../career/index.js';
 const ref = z.object({ id, version: z.number().int().positive() });
 export const toolSpecs = {
   get_profile: {
@@ -158,7 +158,7 @@ import {
   formFieldsProposalSchema,
   formBatchReceiptSchema,
   resumeExportOutput,
-} from './materials.js';
+} from '../career/materials.js';
 
 const materialContext = {
   taskId: id,
@@ -296,7 +296,7 @@ export const materialToolPolicy = {
 import {
   browserApplicationBindingSchema, materialVersionSchema, observedApplicationFormSchema,
   applicationFillResultSchema, observedApplicationReviewSchema, applicationSubmissionResultSchema,
-} from './form.js';
+} from '../automation/form.js';
 
 const browserContext = {
   binding: browserApplicationBindingSchema,
@@ -362,4 +362,5 @@ export const browserApplicationToolPolicy = {
   idempotency: 'WORK_ITEM_CALL_ID_INPUT_HASH_AND_SUBMISSION_OPERATION_ID',
   submissionDigest: ['ACTION', 'TASK', 'JOB', 'BROWSER_SESSION', 'PAGE_REVISION', 'MATERIAL_VERSION', 'REVIEW', 'AUTHORIZATION', 'INPUT'],
 } as const;
+
 

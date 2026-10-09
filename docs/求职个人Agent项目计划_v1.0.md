@@ -6,10 +6,23 @@
 
 ## 一、 系统架构与分层设计
 
-采用 **pnpm monorepo + DDD（领域驱动设计）** 架构，严格遵循**单向依赖**原则：
+### 1. 顶层规范依赖链条与变更向上传导原则
+
+整个系统的研发与演进遵循严格的**自顶向下设计、自底向上追溯**工程规范链条：
+$$\text{项目计划 (Plan)} \stackrel{\text{派生}}{\longrightarrow} \text{总规范 (spec.md)} \stackrel{\text{拆解}}{\longrightarrow} \text{分模块规范 (spec\_*.md)} \stackrel{\text{固化}}{\longrightarrow} \text{代码契约 (contracts)} \stackrel{\text{落地}}{\longrightarrow} \text{领域与实现代码}$$
+
+> [!IMPORTANT] **节点变更向父节点层层同步原则（Upward Synchronization Invariant）**
+> * **规范自顶向下约束**：契约（`contracts`）严格依赖分模块规范（`spec_*.md`），分模块规范严格依赖总规范（`spec.md`），总规范由根节点《项目计划》统揽；
+> * **变更自底向上同步**：当由于具体编码、工具调试或外部驱动导致底层契约或实现节点发生结构与语义变动时，**必须逆向向上层父节点层层同步修改，直至根节点（项目计划）**：
+>   $$\text{实现/契约变更} \Longrightarrow \text{分模块规范 (spec\_*.md)} \Longrightarrow \text{总规范 (spec.md)} \Longrightarrow \text{项目计划 (Plan)}$$
+> * **严格禁止单边漂移**：严禁在未同步更新父节点规范的情况下私自修改下层契约或代码，确保文档与真实代码的 100% 孪生一致。
+
+### 2. 运行时单向依赖链条
+
+代码工程层面采用 **pnpm monorepo + DDD（领域驱动设计）** 架构，严格遵循单向依赖原则：
 $$\text{契约 (Contracts)} \longrightarrow \text{领域 (Domain)} \longrightarrow \text{用例编排 (Application)} \longrightarrow \text{智能体 (Agent)} \big/ \text{基础设施 (Infrastructure)} \longrightarrow \text{端应用 (Apps)}$$
 
-### 1. 物理目录与模块职责
+### 3. 物理目录与模块职责
 
 ```text
 paochi/
@@ -36,18 +49,26 @@ paochi/
 │       └── test/                         # 界面组件渲染与状态驱动测试
 │
 ├── packages/                             # 共享核心领域与系统级基础包
-│   ├── contracts/                        # [层0: 契约层] 纯 Schema、DTO 与通信规范 (全部扁平化设计)
+│   ├── contracts/                        # [层0: 契约层] 纯 Schema、DTO 与通信规范 (5大主题目录分层)
 │   │   ├── src/
-│   │   │   ├── common.ts                 # UUID、时间戳、命令基础结构等标量类型
-│   │   │   ├── policies.ts               # [P0] 操作权限边界、动作审查与合规策略
-│   │   │   ├── domain.ts                 # [P1] 业务实体 DTO、机会状态机、会话与运行时数据结构
-│   │   │   ├── form.ts                   # [P2] 自动化表单快照、预检 (Revalidation) 与回读核验 (Verification)
-│   │   │   ├── materials.ts              # [P3] 针对性定制简历/求职信材料版本、差异比对与批处理
-│   │   │   ├── tools.ts                  # [P4] 开放给大模型的 Function Call 工具参数与返回协议
-│   │   │   ├── interaction.ts            # [P5] 人工介入、决策卡片与确认意图定义
-│   │   │   ├── sources.ts                # [P6] 外部招聘源（Greenhouse等）安全链接与抓取契约
-│   │   │   ├── events.ts                 # [P7] 系统通知规则、触发器与领域事件流定义
-│   │   │   ├── api.ts                    # [P7] HTTP 路由请求/响应结构体与激活状态映射
+│   │   │   ├── foundations/              # 1. 基础规范 (标量、安全策略、实体注册表)
+│   │   │   │   ├── common.ts             # UUID、时间戳、基础 Command 结构、Scope 枚举
+│   │   │   │   ├── policies.ts           # [P0] 操作权限边界、动作审查与合规策略
+│   │   │   │   └── registry.ts           # 全局实体注册表 (schemas / EntityKind 统一映射)
+│   │   │   ├── career/                   # 2. Career Domain (求职业务实体与材料规范)
+│   │   │   │   ├── index.ts              # [P1] 纯求职业务实体模型 (Profile, Job, Opportunity, Task, Offer)
+│   │   │   │   ├── materials.ts          # [P3] 针对性定制简历/求职信材料版本、差异比对与批处理
+│   │   │   │   └── sources.ts            # [P6] 外部招聘源（Greenhouse等）安全链接与抓取契约
+│   │   │   ├── agent/                    # 3. Agent System (智能体运行时与工具协议)
+│   │   │   │   ├── index.ts              # [P1] Agent 运行态 (Session, WorkItem, Run, Step, Checkpoint)
+│   │   │   │   └── tools.ts              # [P4] 开放给大模型的 Function Call 工具参数协议 (toolSpecs)
+│   │   │   ├── automation/               # 4. Automation & Interaction (网页自动化与交互)
+│   │   │   │   ├── form.ts               # [P2] 自动化表单快照、预检 (Revalidation) 与回读核验 (Verification)
+│   │   │   │   └── interaction.ts        # [P5] 人机协同决策卡片、人工接管与审批意图定义
+│   │   │   ├── system/                   # 5. System & Transport (系统服务与网络传输)
+│   │   │   │   ├── events.ts             # [P7] 系统通知规则、触发器与领域事件流定义
+│   │   │   │   └── api.ts                # [P7] HTTP 路由请求/响应结构体与激活状态映射
+│   │   │   ├── domain.ts                 # 向后兼容转发出口 (统一 re-export career + agent + registry)
 │   │   │   └── index.ts                  # 统一 Barrel Export 导出入口
 │   │   └── test/                         # 契约严格性与 Schema 边界单元测试 (原根目录 tests/contracts/)
 │   │
