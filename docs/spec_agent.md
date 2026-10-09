@@ -36,14 +36,14 @@ flowchart TD
     subgraph INPUT["输入源"]
         Workflow["Workflow (工作流)"]
         Memory["Memory (会话记忆)"]
-        StorePort["StorePort (存储端口)"]
+        Store["Store (存储接口)"]
     end
 
     Context["ContextBuilder (上下文装配器)"]
 
     Workflow -->|"注入剧本与 Prompt"| Context
     Memory -->|"注入历史摘要"| Context
-    StorePort -->|"注入画像与证据快照"| Context
+    Store -->|"注入画像与证据快照"| Context
 
     subgraph CORE["核心"]
         Runtime["AgentRuntime (运行时)"]
@@ -186,14 +186,14 @@ sequenceDiagram
     autonumber
     participant Caller as Caller (外部调用方)
     participant Runtime as AgentRuntime (运行时)
-    participant StorePort as StorePort (存储端口)
+    participant Store as Store (存储接口)
     participant ModelPort as ModelPort (模型端口)
     participant ToolRegistry as ToolRegistry (工具注册中心)
 
-    Note over Caller,StorePort: 1. 原子认领 (Task + Run + 租约)
+    Note over Caller,Store: 1. 原子认领 (Task + Run + 租约)
     Caller->>Runtime: claim()
-    Runtime->>StorePort: 原子事务: 锁 Task + 建 Run + 锁租约
-    StorePort-->>Runtime: Task & Run
+    Runtime->>Store: 原子事务: 锁 Task + 建 Run + 锁租约
+    Store-->>Runtime: Task & Run
 
     Note over Runtime,ToolRegistry: 2. 执行循环与关键检查点
     loop Run 循环
@@ -201,15 +201,15 @@ sequenceDiagram
         ModelPort-->>Runtime: 返回 tool_calls
 
         alt 工具调用: 必须先写检查点再执行
-            Runtime->>StorePort: 写入模型消息 + checkpoint(TOOLS, pendingCalls)
+            Runtime->>Store: 写入模型消息 + checkpoint(TOOLS, pendingCalls)
             Runtime->>ToolRegistry: 逐项派发工具 (匹配 ToolExecution 回执幂等重放)
             ToolRegistry-->>Runtime: 回传执行结果
-            Runtime->>StorePort: 更新检查点已完成项
+            Runtime->>Store: 更新检查点已完成项
         else 触发人机交互卡片 (挂起)
-            Runtime->>StorePort: 原子提交: checkpoint(WAITING_INPUT) + Task(WAITING_INPUT) + 释放租约
+            Runtime->>Store: 原子提交: checkpoint(WAITING_INPUT) + Task(WAITING_INPUT) + 释放租约
             Runtime-->>Caller: 挂起退出
         else 无工具调用且达成存证 (完成)
-            Runtime->>StorePort: 原子提交: Task(SUCCEEDED) + Run(SUCCEEDED) + 释放租约
+            Runtime->>Store: 原子提交: Task(SUCCEEDED) + Run(SUCCEEDED) + 释放租约
             Runtime-->>Caller: 完成退出
         end
     end
@@ -217,9 +217,22 @@ sequenceDiagram
 
 ---
 
-## 6. 运行时验收准则 (Runtime Acceptance Criteria)
+## 6. 检查点机制与阶段恢复矩阵 (Checkpoint Phase Recovery Matrix)
 
-在系统实现与自动化测试中，Agent 模块必须满足以下 12 项严格验收准则：
+Checkpoint 是长周期执行的断点续传底座，通过状态机指针 `phase` 记录中断现场。运行时恢复时根据阶段精准分流：
+
+| 检查点阶段 | 恢复时首要动作 | 恢复约束与安全保护 |
+| :--- | :--- | :--- |
+| **`TOOLS`** | 优先遍历 `pendingCalls`，执行未完成工具 | 强制按 `Task + callId` 匹配 `ToolExecution` 回执，命中则幂等重放，未命中才执行；禁止提前跳过调用模型。 |
+| **`WAITING_INPUT`** | 读取并合入最新关联的 `Response` 数据 | **必须全量重新查询**求职画像、岗位、材料的最新业务版本号；若发生版本冲突则提示失效，绝不使用陈旧镜像。 |
+| **`MODEL`** | 验证当前代次（`generation`）与活跃租约 | 检查是否收到取消信号或已生成有效阻塞卡片；确认无阻碍后方可组装上下文发起调用。 |
+| **`DONE`** | 检查最终业务验收准则 | 验证终态存证是否完整，直接流转工作项，**严禁再次重复调用大模型**。 |
+
+---
+
+## 7. 运行时验收准则 (Runtime Acceptance Criteria)
+
+在系统实现与自动化测试中，Agent 模块必须满足以下 16 项严格验收准则：
 
 1. **AC-RUNTIME-01 (原子认领与创建 Run)**：
    * `AgentRuntime.claim()` 必须在单个数据库事务内完成：选择 `QUEUED` 任务、创建对应 `Run`、更新任务为 `RUNNING`、递增 `generation` 并锁定租约（30s）。杜绝任务已锁定但 Run 悬空的中间态。
@@ -250,17 +263,18 @@ sequenceDiagram
     * **单向驱动与反向零依赖**：外层调度器（`Scheduler`，驻留于宿主服务层）作为“发令员”，通过单向调用 `Runtime.claim()` 驱动任务执行与租约续期；`AgentRuntime` 对 `Scheduler` 零感知、零依赖。
 11. **AC-RUNTIME-11 (基础设施纯抽象依赖边界)**：
     * **严禁技术细节穿透**：Agent 模块内严禁直接引用具体底层技术库（如 `sqlite3`、`better-sqlite3` 或特定大模型厂商 SDK）；
-    * **纯端口驱动**：存储访问必须统一通过抽象的 `StorePort`，模型交互必须统一通过抽象的 `ModelPort`，保证运行时可在纯内存 Mock 下完成毫秒级自动化测试。
+    * **纯接口隔离驱动**：存储读写必须统一通过应用层抽象接口 `Store`（`packages/application/src/ports/store.ts`），模型交互必须统一通过抽象接口 `ModelPort`（`packages/application/src/ports/model.ts`），保证运行时可在纯内存 Mock 下完成毫秒级自动化测试。
 12. **AC-RUNTIME-12 (业务用例与交互落库非 Agent 边界)**：
     * **卡片响应与唤醒不属于 Agent 包**：用户点击交互卡片、验证输入、生成 Response、以及将 Task 状态置回 `QUEUED` 的完整流转由 Application 层（`packages/application`）独立完成；Agent 包只负责在任务重回 `QUEUED` 后被外部重新拉起。
-
----
-
-## 7. 检查点阶段 (Checkpoint Phase) 恢复矩阵
-
-| 检查点阶段 | 恢复时首要动作 | 恢复约束与安全保护 |
-| :--- | :--- | :--- |
-| **`TOOLS`** | 优先遍历 `pendingCalls`，执行未完成工具 | 强制按 `Task + callId` 匹配 `ToolExecution` 回执，命中则幂等重放，未命中才执行；禁止提前跳过调用模型。 |
-| **`WAITING_INPUT`** | 读取并合入最新关联的 `Response` 数据 | **必须全量重新查询**求职画像、岗位、材料的最新业务版本号；若发生版本冲突则提示失效，绝不使用陈旧镜像。 |
-| **`MODEL`** | 验证当前代次（`generation`）与活跃租约 | 检查是否收到取消信号或已生成有效阻塞卡片；确认无阻碍后方可组装上下文发起调用。 |
-| **`DONE`** | 检查最终业务验收准则 | 验证终态存证是否完整，直接流转工作项，**严禁再次重复调用大模型**。 |
+13. **AC-RUNTIME-13 (上下文装配确定性与整条保真淘汰)**：
+    * **严格固定截断与弹出优先级**：超出 26,000 字符限制时，必须严格遵守 `低优先证据 ➔ 较早对话记录 ➔ 非核心画像条目 ➔ 摘要保护性截取` 的先后次序整条移除，严禁中途切断 JSON 数据结构；
+    * **事实依据与有效证据隔离**：装配证据链条时，必须硬性过滤已撤销证据（`!e.revoked`），且仅注入画像文本事实（`PROFILE_TEXT`）或当前主体绑定的专属证据。
+14. **AC-RUNTIME-14 (工具白名单范围与超时熔断)**：
+    * **工作流强隔离白名单**：`ToolRegistry.definitions()` 必须严格根据当前任务的 `workflow` 过滤工具，模型越权发起不在当前剧本声明内的工具必须直接抛出 `TOOL_NOT_ALLOWED` 并阻断当前执行；
+    * **工具执行硬性超时熔断**：每个工具的调用必须施加基于 `AbortSignal` 的强超时保护（默认读写工具 5,000ms，外部源读取 15,000ms），超时必须映射为可重试错误或熔断处理，禁止悬挂挂起。
+15. **AC-RUNTIME-15 (会话记忆游标单调递增性)**：
+    * **`summaryThrough` 单调推进**：调用 `summarizeSession` 压缩历史记录时，覆盖游标 `summaryThrough` 必须严格单调递增（`through > session.summaryThrough`），禁止向后倒退或覆盖截取；
+    * **滑动窗口历史保护**：最新 12 条对话记录必须完整保留在明文窗口中，不参与当前批次的历史摘录合并。
+16. **AC-RUNTIME-16 (本轮快照引用只读性与不可自增篡改)**：
+    * **`currentReferences` 仅供模型聚焦读取**：大模型不得在请求参数中直接篡改或凭空编造版本号；
+    * **服务端最终乐观锁裁决**：工具分发到业务底层执行写入时，必须以仓储中实体的最新版本为准，若版本已发生变动必须报 `VERSION_CONFLICT`，模型快照无权强行覆盖。
