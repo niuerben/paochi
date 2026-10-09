@@ -37,7 +37,7 @@ const bundle = () =>
   structuredArtifactSchema.parse({
     ...metadata(),
     formatVersion: 2,
-    taskId: crypto.randomUUID(),
+    preparationId: crypto.randomUUID(),
     resumeText: '简历正文',
     resumeVersion: 1,
     resumeStatus: 'CONFIRMED',
@@ -178,8 +178,8 @@ describe('structured form material contracts', () => {
 
 describe('answer update and confirmation boundaries', () => {
   const context = () => ({
-    taskId: crypto.randomUUID(),
-    taskVersion: 1,
+    preparationId: crypto.randomUUID(),
+    preparationVersion: 1,
     artifactId: crypto.randomUUID(),
     artifactVersion: 1,
   });
@@ -302,7 +302,7 @@ describe('file and activation boundaries', () => {
   it('preserves the old artifact without silently treating mixed text as a v2 resume', () => {
     const old = {
       ...metadata(),
-      taskId: crypto.randomUUID(),
+      preparationId: crypto.randomUUID(),
       text: 'mixed text',
       evidenceIds: [],
       missing: ['salary'],

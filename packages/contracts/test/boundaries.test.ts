@@ -32,7 +32,7 @@ const card = () =>
   cardSchema.parse({
     ...metadata(),
     sessionId: crypto.randomUUID(),
-    subject: { kind: 'task', id: crypto.randomUUID(), version: 1 },
+    subject: { kind: 'preparation', id: crypto.randomUUID(), version: 1 },
     kind: 'review',
     title: 'Review',
     explanation: '',
@@ -178,7 +178,7 @@ describe('concrete API output contracts', () => {
     expect([...new Set(jsonRoutes)].sort()).toEqual(Object.keys(apiOutputs).sort());
   });
   it('rejects wrong successful data while accepting the same endpoint failure envelope', () => {
-    const schema = apiResponseSchema('POST tasks/:id/open');
+    const schema = apiResponseSchema('POST preparations/:id/open');
     expect(
       schema.safeParse({
         ok: true,
@@ -249,9 +249,9 @@ describe('tool failure contracts', () => {
     ['toString', 'FAIL_RUN'],
   ])('maps %s to %s', (code, expected) => expect(toolFailureAction(code)).toBe(expected));
   it('does not authorize sibling offers or unrelated tasks through a common job', () => {
-    expect(relatedSubjectPaths.offer).toContain('applicationId.taskId');
+    expect(relatedSubjectPaths.offer).toContain('applicationId.preparationId');
     expect(relatedSubjectPaths.offer.some((path) => path.includes('offer['))).toBe(false);
-    expect(relatedSubjectPaths.job.some((path) => path.includes('task['))).toBe(false);
+    expect(relatedSubjectPaths.job.some((path) => path.includes('preparation['))).toBe(false);
     expect(relatedSubjectPaths.conversation).toEqual(['self', 'profile']);
   });
 });

@@ -13,7 +13,7 @@ export const intentSchema = z.enum([
   'dismiss',
   'confirm_material',
   'revise_material',
-  'cancel_task',
+  'cancel_preparation',
   'confirm_applied',
   'offer_like',
   'offer_dislike',
@@ -27,7 +27,7 @@ export const intentSchema = z.enum([
 ]);
 export const cardSchema = base.extend({
   sessionId: id,
-  workItemId: id.optional(),
+  taskId: id.optional(),
   subject,
   kind: z.enum(['choice', 'clarification', 'review', 'confirmation']),
   title: z.string().max(300),
@@ -127,15 +127,15 @@ import { materialVersionSchema, submissionAuthorizationSchema } from '../automat
 /** Isolated v2 definitions; do not add the intent to live v1 intent/output registries. */
 export const submissionIntentSchema = z.literal('authorize_submission');
 export const submissionReviewCardSchema = cardSchema.extend({
-  workItemId: id,
-  subject: z.object({ kind: z.literal('task'), id, version: z.number().int().positive() }),
+  taskId: id,
+  subject: z.object({ kind: z.literal('preparation'), id, version: z.number().int().positive() }),
   kind: z.literal('review'),
   expiresAt: date,
   payload: z.object({ reviewId: id, material: materialVersionSchema }),
   options: z.array(z.object({
     id: z.string().trim().min(1),
     label: z.string().trim().min(1),
-    intent: z.enum(['authorize_submission', 'revise_material', 'cancel_task']),
+    intent: z.enum(['authorize_submission', 'revise_material', 'cancel_preparation']),
     requiresConfirmation: z.boolean(),
   })).min(1).max(8),
 }).superRefine((card, ctx) => {
@@ -150,8 +150,8 @@ export const submissionAuthorizationInteractionSchema = z.object({
   input: respondInput,
   currentReviewId: id,
   currentMaterial: materialVersionSchema,
-  currentTaskId: id,
-  currentTaskVersion: z.number().int().positive(),
+  currentPreparationId: id,
+  currentPreparationVersion: z.number().int().positive(),
   submittedAt: date,
 }).superRefine((input, ctx) => {
   const fail = (message: string) => ctx.addIssue({ code: 'custom', message });
@@ -161,8 +161,8 @@ export const submissionAuthorizationInteractionSchema = z.object({
   if (!option || option.intent !== 'authorize_submission') fail('SUBMISSION_AUTHORIZATION_REQUIRED');
   if (!input.input.confirmed) fail('CONFIRMATION_REQUIRED');
   if (input.input.text?.trim() && !input.card.acceptsText) fail('TEXT_NOT_ALLOWED');
-  if (input.card.payload.reviewId !== input.currentReviewId || input.card.subject.id !== input.currentTaskId ||
-      input.card.subject.version !== input.currentTaskVersion ||
+  if (input.card.payload.reviewId !== input.currentReviewId || input.card.subject.id !== input.currentPreparationId ||
+      input.card.subject.version !== input.currentPreparationVersion ||
       Object.keys(input.currentMaterial).some((key) =>
         input.currentMaterial[key as keyof typeof input.currentMaterial] !==
         input.card.payload.material[key as keyof typeof input.card.payload.material]))

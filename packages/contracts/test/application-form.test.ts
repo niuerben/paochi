@@ -17,7 +17,7 @@ const observedAt = '2026-10-07T00:00:00Z';
 const confirmedAt = '2026-10-07T00:01:00Z';
 const now = '2026-10-07T00:02:00Z';
 const expiresAt = '2026-10-07T00:10:00Z';
-const binding = () => ({ taskId: crypto.randomUUID(), jobId: crypto.randomUUID(),
+const binding = () => ({ preparationId: crypto.randomUUID(), jobId: crypto.randomUUID(),
   browserSessionId: crypto.randomUUID(), pageUrl: 'https://example.com/jobs/1/apply', pageRevision: 'revision-1' });
 const material = () => ({ artifactId: crypto.randomUUID(), artifactVersion: 1, resumeVersion: 1 });
 const file = (source = material()) => ({ ...source, fileId: crypto.randomUUID(), format: 'PDF',
@@ -41,7 +41,7 @@ const gate = () => {
     currentFormSnapshotId: current.formSnapshotId, now };
 };
 const bundle = () => structuredArtifactSchema.parse({ id: crypto.randomUUID(), version: 1,
-  createdAt: observedAt, updatedAt: observedAt, formatVersion: 2, taskId: crypto.randomUUID(),
+  createdAt: observedAt, updatedAt: observedAt, formatVersion: 2, preparationId: crypto.randomUUID(),
   resumeText: '已有资料生成的简历', resumeVersion: 1, resumeStatus: 'CONFIRMED',
   resumeEvidenceIds: [crypto.randomUUID()], resumeMissing: [],
   formFields: [{ ...definition(), version: 1, answer: '', evidenceIds: [], status: 'MISSING' }] });
@@ -49,7 +49,7 @@ const bundle = () => structuredArtifactSchema.parse({ id: crypto.randomUUID(), v
 describe('v2 existing evidence and independent resume readiness', () => {
   it('accepts existing evidence to resolve resume missing without a new response', () => {
     const source = material();
-    const parsed = materialToolSpecs.save_resume_draft.input.parse({ taskId: crypto.randomUUID(), taskVersion: 1,
+    const parsed = materialToolSpecs.save_resume_draft.input.parse({ preparationId: crypto.randomUUID(), preparationVersion: 1,
       ...source, resumeText: '已有经历', evidenceIds: [crypto.randomUUID()], missing: [],
       resolvedMissing: [{ missingId: crypto.randomUUID(), evidenceIds: [crypto.randomUUID()] }] });
     expect(parsed.resolvedMissing[0]!.responseIds).toEqual([]);
@@ -69,7 +69,7 @@ describe('v2 existing evidence and independent resume readiness', () => {
     expect(readyResumeSchema.safeParse({ ...bundle(), ...patch }).success).toBe(false);
   });
   it('accepts an observed webpage source without requiring a message proposal', () => {
-    const input = { taskId: crypto.randomUUID(), taskVersion: 1, ...material(),
+    const input = { preparationId: crypto.randomUUID(), preparationVersion: 1, ...material(),
       formSnapshotId: crypto.randomUUID(), fields: [definition()] };
     expect(materialToolSpecs.define_form_fields.input.safeParse(input).success).toBe(true);
     expect(materialToolSpecs.define_form_fields.input.safeParse({ ...input, sourceMessageId: crypto.randomUUID() }).success).toBe(false);

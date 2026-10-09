@@ -30,7 +30,7 @@ export const stateSchema = z.object({
   profile: schemas.profile,
   jobs: z.array(schemas.job),
   opportunities: z.array(schemas.opportunity),
-  tasks: z.array(schemas.task),
+  preparations: z.array(schemas.preparation),
   artifacts: z.array(schemas.artifact),
   applications: z.array(schemas.application),
   offers: z.array(schemas.offer),
@@ -38,7 +38,7 @@ export const stateSchema = z.object({
   responses: z.array(schemas.response),
   sessions: z.array(schemas.session),
   messages: z.array(schemas.message),
-  workItems: z.array(schemas.workItem),
+  tasks: z.array(schemas.task),
   runs: z.array(schemas.run),
   notifications: z.array(schemas.notification),
   policy: schemas.policy,
@@ -88,7 +88,7 @@ import {
 
 /** Proposed routes, not part of apiOutputs until implemented and activated. */
 export const materialApiContracts = {
-  'POST tasks/:id/form-questions': { input: formQuestionsInput, output: schemas.workItem },
+  'POST preparations/:id/form-questions': { input: formQuestionsInput, output: schemas.task },
   'POST material-field-proposals/:id/respond': {
     input: z.object({ confirmed: z.boolean() }),
     output: z.union([structuredArtifactSchema, z.object({ rejected: z.literal(true) })]),
@@ -119,32 +119,32 @@ import { eventSchema } from '../system/events.js';
 import { applicationUrlSchema } from '../career/sources.js';
 
 export const publicDeviceSchema = schemas.device.omit({ tokenHash: true });
-export const taskOpenOutput = z.object({ task: schemas.task, url: applicationUrlSchema });
+export const preparationOpenOutput = z.object({ preparation: schemas.preparation, url: applicationUrlSchema });
 export const interactionRespondOutput = z.union([
-  schemas.task,
+  schemas.preparation,
   schemas.opportunity,
   schemas.card,
   schemas.application,
   schemas.offer,
   schemas.profile,
   schemas.proposal,
-  schemas.workItem,
+  schemas.task,
   z.object({ dismissed: z.literal(true) }),
 ]);
 
 /** Intent-specific validation must accompany the route-level union. */
 export const interactionOutputs = {
-  prepare: schemas.task,
+  prepare: schemas.preparation,
   like: z.union([schemas.card, schemas.opportunity]),
   later: z.union([schemas.card, schemas.opportunity]),
   dislike: schemas.opportunity,
-  explain: schemas.workItem,
-  clarify_once: schemas.workItem,
-  clarify_global: schemas.workItem,
-  clarify_no: schemas.workItem,
-  revise_material: schemas.workItem,
-  confirm_material: schemas.task,
-  cancel_task: schemas.task,
+  explain: schemas.task,
+  clarify_once: schemas.task,
+  clarify_global: schemas.task,
+  clarify_no: schemas.task,
+  revise_material: schemas.task,
+  confirm_material: schemas.preparation,
+  cancel_preparation: schemas.preparation,
   confirm_applied: schemas.application,
   confirm_follow_up: schemas.application,
   confirm_proposal: schemas.profile,
@@ -156,7 +156,7 @@ export const interactionOutputs = {
   offer_decline: schemas.offer,
   offer_consider: schemas.offer,
   dismiss: z.object({ dismissed: z.literal(true) }),
-  TEXT_ONLY: schemas.workItem,
+  TEXT_ONLY: schemas.task,
 } as const;
 
 // Event data is validated by entity kind, including device redaction; no untyped top-level DTO.
@@ -195,19 +195,19 @@ export const apiOutputs = {
     modelError: z.string().optional(),
   }),
   'POST system/backup': z.object({ path: z.string().min(1) }),
-  'POST profile/import': schemas.workItem,
+  'POST profile/import': schemas.task,
   'POST profile/confirm': schemas.profile,
   'POST jobs/import': schemas.job,
-  'POST opportunities/:id/feedback': z.union([schemas.opportunity, schemas.task]),
-  'POST opportunities/:id/prepare': schemas.task,
+  'POST opportunities/:id/feedback': z.union([schemas.opportunity, schemas.preparation]),
+  'POST opportunities/:id/prepare': schemas.preparation,
   'POST interactions/:id/respond': interactionRespondOutput,
   'POST artifacts/:id/edit': schemas.artifact,
-  'POST tasks/:id/open': taskOpenOutput,
+  'POST preparations/:id/open': preparationOpenOutput,
   'POST applications/:id/follow-up': schemas.application,
   'POST applications/:id/offers': schemas.offer,
-  'POST sessions/messages': schemas.workItem,
-  'POST work-items/:id/cancel': schemas.workItem,
-  'POST work-items/:id/retry': schemas.workItem,
+  'POST sessions/messages': schemas.task,
+  'POST tasks/:id/cancel': schemas.task,
+  'POST tasks/:id/retry': schemas.task,
   'POST profile/proposals/:id/undo': schemas.profile,
   'POST opportunities/feedback/:id/undo': schemas.feedback,
   'POST notifications/policy': schemas.policy,
@@ -225,8 +225,8 @@ export const apiOutputs = {
   'GET jobs/:id': schemas.job,
   'GET opportunities': z.array(schemas.opportunity),
   'GET opportunities/:id': schemas.opportunity,
-  'GET tasks': z.array(schemas.task),
-  'GET tasks/:id': schemas.task,
+  'GET preparations': z.array(schemas.preparation),
+  'GET preparations/:id': schemas.preparation,
   'GET artifacts': z.array(schemas.artifact),
   'GET artifacts/:id': schemas.artifact,
   'GET applications': z.array(schemas.application),
@@ -235,8 +235,8 @@ export const apiOutputs = {
   'GET offers/:id': schemas.offer,
   'GET sessions': z.array(schemas.session),
   'GET sessions/:id': schemas.session,
-  'GET work-items': z.array(schemas.workItem),
-  'GET work-items/:id': schemas.workItem,
+  'GET tasks': z.array(schemas.task),
+  'GET tasks/:id': schemas.task,
   'GET runs': z.array(schemas.run),
   'GET runs/:id': schemas.run,
   'GET interactions': z.array(schemas.card),
@@ -298,9 +298,9 @@ export const applicationV2ApiOutputs = {
     interactionRespondOutput,
     submissionAuthorizationSchema,
   ]),
-  'POST tasks/:id/resume-browser': z.object({ resumed: z.literal(true) }),
-  'POST tasks/:id/verification': applicationSubmissionResultSchema,
-  'POST tasks/:id/verify-browser-submission': z.union([applicationSubmissionResultSchema, manualSubmissionSchema,
+  'POST preparations/:id/resume-browser': z.object({ resumed: z.literal(true) }),
+  'POST preparations/:id/verification': applicationSubmissionResultSchema,
+  'POST preparations/:id/verify-browser-submission': z.union([applicationSubmissionResultSchema, manualSubmissionSchema,
     z.object({ status: z.literal('UNKNOWN'), reason: z.string() })]),
 };
 

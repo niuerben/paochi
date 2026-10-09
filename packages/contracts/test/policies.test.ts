@@ -173,7 +173,7 @@ describe('waiting-input recovery contract', () => {
     expect(recoveryPolicy.unboundOpportunityCard).toBe('NON_BLOCKING');
     expect(recoveryPolicy.waitingCommit).toEqual([
       'checkpoint',
-      'workItemStatus',
+      'taskStatus',
       'runStatus',
       'releaseLease',
     ]);

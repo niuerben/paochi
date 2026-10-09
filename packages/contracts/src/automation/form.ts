@@ -10,7 +10,7 @@ export const browserObservedTextSchema = z.string()
   .refine((value) => Array.from(value).length <= 10000, '页面回读不能超过 10000 个 Unicode 字符');
 /** Observed browser state, issued by the adapter; never derived from the JD. */
 export const browserApplicationBindingSchema = z.object({
-  taskId: id,
+  preparationId: id,
   jobId: id,
   browserSessionId: id,
   pageUrl: applicationUrlSchema,

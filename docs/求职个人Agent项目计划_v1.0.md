@@ -56,16 +56,17 @@ paochi/
 │   │   │   │   ├── policies.ts           # [P0] 操作权限边界、动作审查与合规策略
 │   │   │   │   └── registry.ts           # 全局实体注册表 (schemas / EntityKind 统一映射)
 │   │   │   ├── career/                   # 2. Career Domain (求职业务实体与材料规范)
-│   │   │   │   ├── index.ts              # [P1] 纯求职业务实体模型 (Profile, Job, Opportunity, Task, Offer)
+│   │   │   │   ├── index.ts              # [P1] 纯求职业务实体模型 (Profile, Job, Opportunity, Preparation, Offer)
 │   │   │   │   ├── materials.ts          # [P3] 针对性定制简历/求职信材料版本、差异比对与批处理
 │   │   │   │   └── sources.ts            # [P6] 外部招聘源（Greenhouse等）安全链接与抓取契约
 │   │   │   ├── agent/                    # 3. Agent System (智能体运行时与工具协议)
-│   │   │   │   ├── index.ts              # [P1] Agent 运行态 (Session, WorkItem, Run, Step, Checkpoint)
+│   │   │   │   ├── index.ts              # [P1] Agent 运行态 (Session, Task, Run, Checkpoint)
 │   │   │   │   └── tools.ts              # [P4] 开放给大模型的 Function Call 工具参数协议 (toolSpecs)
 │   │   │   ├── automation/               # 4. Automation & Interaction (网页自动化与交互)
 │   │   │   │   ├── form.ts               # [P2] 自动化表单快照、预检 (Revalidation) 与回读核验 (Verification)
 │   │   │   │   └── interaction.ts        # [P5] 人机协同决策卡片、人工接管与审批意图定义
-│   │   │   ├── system/                   # 5. System & Transport (系统服务与网络传输)
+│   │   │   ├── system/                   # 5. System & Transport (系统服务、持久化消息与网络传输)
+│   │   │   │   ├── messages.ts           # [P1] 业务持久化消息 DTO (Message: 用于会话记录与界面展示)
 │   │   │   │   ├── events.ts             # [P7] 系统通知规则、触发器与领域事件流定义
 │   │   │   │   └── api.ts                # [P7] HTTP 路由请求/响应结构体与激活状态映射
 │   │   │   ├── domain.ts                 # 向后兼容转发出口 (统一 re-export career + agent + registry)
@@ -89,7 +90,7 @@ paochi/
 │   │
 │   ├── agent/                            # [层3: 智能体] 专属 Agent 执行引擎与业务工作流
 │   │   ├── src/
-│   │   │   ├── runtime/                  # Run/Step 调度循环、硬性配额熔断、检查点 (Checkpoint) 生成
+│   │   │   ├── runtime/                  # Run 调度循环、硬性配额熔断、检查点 (Checkpoint) 生成
 │   │   │   ├── workflows/                # 机会扫描 (`scan-opportunities`) 与投递 (`prepare-and-apply`) 流水线
 │   │   │   ├── context/                  # 上下文装配、动态裁剪与版本快照生成
 │   │   │   ├── memory/                   # 短期对话与多层记忆检索管理

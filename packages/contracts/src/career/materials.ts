@@ -110,7 +110,7 @@ export const resumeMissingSchema = z.object({ id, prompt: z.string().trim().min(
 export const structuredArtifactSchema = base
   .extend({
     formatVersion: z.literal(2),
-    taskId: id,
+    preparationId: id,
     resumeText: z.string().max(30000),
     resumeVersion: z.number().int().positive(),
     resumeStatus: z.enum(['DRAFT', 'CONFIRMED']),
@@ -203,8 +203,8 @@ export const materialClarificationBindingSchema = z.object({
 export const formQuestionsInput = z.object({ text: z.string().trim().min(1).max(30000) });
 export const formFieldsProposalSchema = base
   .extend({
-    taskId: id,
-    taskVersion: z.number().int().positive(),
+    preparationId: id,
+    preparationVersion: z.number().int().positive(),
     artifactId: id,
     artifactVersion: z.number().int().positive(),
     sourceMessageId: id.optional(),
@@ -285,7 +285,7 @@ export const formEvidencePolicy = {
 
 
 export const formBatchSchema = base.extend({
-  taskId: id, taskVersion: z.number().int().positive(),
+  preparationId: id, preparationVersion: z.number().int().positive(),
   artifactId: id, artifactVersion: z.number().int().positive(),
   formSnapshotId: id, browserSessionId: id,
   phase: z.enum(['DEFINE', 'ANSWERS']),

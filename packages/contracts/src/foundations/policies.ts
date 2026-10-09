@@ -17,8 +17,8 @@ export const interactionPolicy = {
 
 export const cardOptionPolicy = {
   'opportunity:choice': ['prepare', 'later', 'dislike', 'like', 'explain'],
-  'task:review': ['confirm_material', 'revise_material', 'cancel_task'],
-  'task:confirmation': ['confirm_applied', 'revise_material'],
+  'preparation:review': ['confirm_material', 'revise_material', 'cancel_preparation'],
+  'preparation:confirmation': ['confirm_applied', 'revise_material'],
   'offer:choice': [
     'offer_like',
     'offer_dislike',
@@ -42,20 +42,20 @@ export const confirmationIntents = [
   'clarify_global',
 ] as const;
 
-/** Paths start at WorkItem.subject. Reverse lookups must be unique and never include siblings. */
+/** Paths start at Task.subject. Reverse lookups must be unique and never include siblings. */
 export const relatedSubjectPaths = {
   profile: ['self', 'profile'],
   job: ['self', 'profile', 'opportunity[jobId=self.id]'],
   opportunity: ['self', 'profile', 'jobId'],
-  task: ['self', 'profile', 'jobId', 'opportunityId', 'application[taskId=self.id]'],
-  application: ['self', 'profile', 'jobId', 'taskId', 'taskId.opportunityId'],
+  preparation: ['self', 'profile', 'jobId', 'opportunityId', 'application[preparationId=self.id]'],
+  application: ['self', 'profile', 'jobId', 'preparationId', 'preparationId.opportunityId'],
   offer: [
     'self',
     'profile',
     'applicationId',
     'applicationId.jobId',
-    'applicationId.taskId',
-    'applicationId.taskId.opportunityId',
+    'applicationId.preparationId',
+    'applicationId.preparationId.opportunityId',
   ],
   conversation: ['self', 'profile'],
 } as const;
@@ -145,7 +145,7 @@ export const evidencePolicy = {
 } as const;
 
 export const recoveryPolicy = {
-  blockingCard: 'CURRENT_WORK_ITEM_OPEN_VALID_CARD',
+  blockingCard: 'CURRENT_TASK_OPEN_VALID_CARD',
   unboundOpportunityCard: 'NON_BLOCKING',
   order: [
     'CHECK_CANCELLATION_AND_GENERATION',
@@ -154,7 +154,7 @@ export const recoveryPolicy = {
     'MODEL_OR_FINISH',
   ],
   checkBlockingAtPhases: ['MODEL', 'DONE'],
-  waitingCommit: ['checkpoint', 'workItemStatus', 'runStatus', 'releaseLease'],
+  waitingCommit: ['checkpoint', 'taskStatus', 'runStatus', 'releaseLease'],
 } as const;
 
 export const deliveryPolicy = {

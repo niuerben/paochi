@@ -1,136 +1,266 @@
 # 模块规范：agent 智能体包 (spec_agent.md)
 
 ## 1. 模块定位与职责
+
 * **物理位置**：`packages/agent/`
 * **定位**：全系统的**层3自主执行核心**。
 * **核心职责**：
-  * 驱动大模型自主决策循环（Run Loop），管理执行配额与上下文预算。
-  * 维护检查点（Checkpoint）与状态快照，提供高可用的崩溃恢复与幂等执行机制。
-  * 管理工作流流水线与工具分发调用。
+  * **上下文装配与预算控制 (Context Engine)**：负责多源业务数据的快照聚合、固定窗口裁剪与 JSON 结构保全。
+  * **运行时决策与中断恢复 (Runtime Engine)**：驱动大模型决策循环（Run Loop），管理执行配额、租约心跳，提供基于检查点的幂等恢复机制。
+  * **工作流编排与工具网关 (Workflow & Tool Gateway)**：串联求职全生命周期（机会发现、定制物料、自动化填报），分发工具调用并落库回执。
 
 ---
 
-## 2. 内部结构与职责
+## 2. 内部结构划分
 
 ```text
 packages/agent/
 ├── src/
-│   ├── runtime/          # 执行引擎：Run 调度循环、硬性配额熔断、检查点生成与租约控制
-│   ├── workflows/        # 核心业务流水线：机会发现与材料定制填报流程编排
-│   ├── context/          # 上下文装配器：事实检索注入、多轮 Token 预算裁剪与快照打包
-│   ├── memory/           # 记忆管理器：短期对话管理与多层语义记忆检索
-│   ├── tools/            # 工具执行网关：权限校验、超时控制、回执持久化与重试策略
+│   ├── context/          # 上下文装配器：事实聚合、固定窗口裁剪、快照引用注入与结构保全
+│   ├── runtime/          # 执行引擎：Run 调度循环、租约控制、代次隔离、硬性配额与检查点推进
+│   ├── workflows/        # 核心业务流水线：机会扫描 (scan-opportunities) 与投递 (prepare-and-apply)
+│   ├── memory/           # 记忆管理器：会话历史摘录 (summarizeSession) 与覆盖位置推进
+│   ├── tools/            # 工具执行网关：权限校验、超时熔断、ToolExecution 回执持久化
 │   └── index.ts          # Agent 引擎入口与工厂函数
-└── test/                 # 运行循环、中断重试与检查点恢复测试
+└── test/                 # 运行循环、中断重试、上下文裁剪与检查点恢复测试
 ```
 
 ---
 
-## 3. 核心机制设计
+## 3. 核心协作架构：五大模块协同模型
 
-1. **防失控硬性配额**：
-   * 单次 Run 最多允许 **5 次 ModelCall**、**8 次 ToolCall**，总体执行超时 **90 秒**。超过阈值强制终止 Run 并记录 `TOOL_BUDGET` 错误。
-2. **崩溃幂等恢复机制**：
-   * 每次工具调用前生成输入指纹（`inputHash`），执行结果即刻落库（`ToolExecution`）；
-   * 系统重启恢复时，依据 Checkpoint 重放历史步骤，已成功调用的工具直接返回缓存回执，杜绝外部副作用重复触发。
+Agent 内部由五个职能模块协同配合，以 **Runtime** 为循环控制中枢，以 **Context** 为上下文装配流水线，串联起从业务意图到动作落地的完整闭环：
+
+```mermaid
+flowchart TD
+    subgraph INPUT["输入源"]
+        Workflow["Workflow (工作流)"]
+        Memory["Memory (会话记忆)"]
+        StorePort["StorePort (存储端口)"]
+    end
+
+    Context["ContextBuilder (上下文装配器)"]
+
+    Workflow -->|"注入剧本与 Prompt"| Context
+    Memory -->|"注入历史摘要"| Context
+    StorePort -->|"注入画像与证据快照"| Context
+
+    subgraph CORE["核心"]
+        Runtime["AgentRuntime (运行时)"]
+        ModelPort["ModelPort (模型端口)"]
+        ToolRegistry["ToolRegistry (工具注册中心)"]
+    end
+
+    Context -->|"交付装配上下文"| Runtime
+
+    Runtime -->|"发起模型调用"| ModelPort
+    ModelPort -->|"返回响应"| Runtime
+
+    Runtime -->|"分派工具调用"| ToolRegistry
+    ToolRegistry -->|"回传执行回执"| Runtime
+```
+
+### 五大模块职责与协作关系
+
+1. **`workflows` (流水线剧本)**：
+   * 业务场景的编排蓝图（如岗位扫描 `scan-opportunities`、针对性物料定制与自动化填报 `prepare-and-apply`）；
+   * 为单次执行提供阶段引导、目标 Prompt 与可用工具集合，让 Agent 始终处于清晰的业务轨道中。
+2. **`memory` (会话轻量记忆)**：
+   * 管理跨轮次的对话历史沉淀，定期通过 `summarizeSession` 生成历史文本摘录，并推进覆盖游标 `summaryThrough`；
+   * 为装配器提供稳定的背景记忆，避免多轮长对话累积导致的 Token 膨胀。
+3. **`context` (上下文装配器)**：
+   * 大模型调用的“事实打包器”；
+   * 负责聚合 `workflows` 的场景引导、`memory` 的历史摘录，以及底层的求职画像、有效证据链与当前实体快照引用；
+   * 通过窗口截取与整条淘汰机制，向 Runtime 输出一份体量可控、语法结构合法的 Prompt 数据包。
+4. **`runtime` (执行中枢与循环马达)**：
+   * Agent 系统的“大脑中枢”；
+   * 调度器唤醒工单后，Runtime 原子认领任务并分配执行代次（Run）；
+   * 驱动大模型调用，协调 `tools` 执行外部动作，并在每一步将模型交互与工具结果写入检查点（Checkpoint）；
+   * 全程维持租约心跳，防范进程崩溃，提供基于检查点的高可用恢复。
+5. **`ToolRegistry` (工具注册中心)**：
+   * 对应代码实现 `packages/agent/src/tools/index.ts` 中的 `ToolRegistry` 类；
+   * 依据契约 `toolSpecs`、`toolPolicies` 动态生成向模型暴露的工具定义清单；
+   * 负责工具调用的白名单拦截、参数强校验、结合 `Task + callId` 查验 `ToolExecution` 回执实现幂等重放，并将副作用回执安全落库。
 
 ---
 
-## 4. 状态流转模型 (State Transition Model)
+## 4. 核心机制一：Context 上下文装配引擎
 
-Agent 系统的状态流转分为两个正交维度：**长周期的业务工单状态机 (WorkItem)** 与 **短周期的单次执行生命周期 (Run)**。
+`Context Builder` 的核心目标是向大模型提供自洽、准确且不超限的数据视图，涵盖多源事实投影与保真体积控制两部分。
 
-### 4.1 WorkItem (工单) 状态机
+### 4.1 多源业务快照投影
 
+每次调用大模型前，按需打包四个维度的最新数据：
+
+* **工作流指导**：注入业务流水线专属的系统 Prompt；
+* **本轮快照引用 (`currentReferences`)**：注入当前读取的 `preparationId`、`preparationVersion`、`artifactId`、`formSnapshotId` 等快照信息，帮助模型聚焦当前求职筹备实体版本（注意快照引用不代表永久有效，服务在写入时会再次复验）；
+* **画像与证据链**：注入求职画像（`Profile`，附带版本）与最近未撤销的有效证据条目（`Evidence`，关联真实 `evidenceId`，防止模型幻觉）；
+* **会话背景**：提取 `Session.summary` 历史摘录与近期对话记录。
+
+### 4.2 固定窗口与确定性结构保全
+
+为避免破坏 JSON 序列化结构，上下文控制采用“固定窗口截取 + 整条有序淘汰”策略：
+
+* **固定观察窗口**：
+  * 最近 12 条会话消息（单条正文保护性截取上限 2,000 字符）；
+  * 最近 20 条有效证据（单条文本截取上限 5,000 字符）；
+  * 最近 30 条画像条目（画像总文本截取上限 10,000 字符）。
+* **整条淘汰算法 (Deterministic Trimming)**：
+  * 中间数据包设定 26,000 字符的软硬边界；
+  * 当体积超限时，按预设优先级**整条弹出记录**，避免切断 JSON 键值：
+    $$\text{超限淘汰顺序：低优先证据} \longrightarrow \text{较早对话记录} \longrightarrow \text{非核心画像条目} \longrightarrow \text{画像摘要文本保护性截取}$$
+
+---
+
+## 5. 核心机制二：Runtime 执行中枢与状态流转
+
+`Agent Runtime` 负责在不可靠的外部环境下，保障任务执行的确定性、租约活性与状态一致性。
+
+### 5.1 实体职责分工与分层边界
+
+* **运行时核心实体（Agent 本地持有与管理）**：
+  * **`Run` (单次执行)**：单次执行尝试的轨迹记录，承载当前执行的代次序号（`generation`）、父代追溯（`parentRunId`）与调用配额开销。
+  * **`Checkpoint` (检查点)**：崩溃恢复的数据入口，维护任务阶段（`phase`）、模型协议消息历史（`messages: ModelMessage[]`）与待执行工具（`pendingCalls`）。
+* **驱动受体实体（跨层调度对象）**：
+  * **`Task` (任务)**：长周期异步执行任务的唯一代表，保存业务目标、租约到期时间（`leaseUntil`）、当前代次（`generation`）与恢复检查点索引（`checkpointId`）。
+* **外部业务实体（Application / Career 层管理，非 Agent 层内部实体）**：
+  * **`Session`、`Message`、`Card`、`Response`**：由上层业务服务（Application）与仓储负责持久化与生命周期管理，Agent 运行时仅读取引用或通过工具网关提议，**不承担其落库责任**。
+
+### 5.2 状态流转模型
+
+#### 1. Task (任务状态机)
+ 
 ```mermaid
 stateDiagram-v2
-    [*] --> QUEUED: 触发器/用户指令创建 (绑定 dedupeKey)
-    QUEUED --> RUNNING: 调度器领取任务 (加租约锁 leaseUntil)
+    QUEUED: QUEUED (待认领)
+    RUNNING: RUNNING (运行中)
+    WAITING_INPUT: WAITING_INPUT (等待输入)
+    SUCCEEDED: SUCCEEDED (成功)
+    FAILED: FAILED (失败)
+    CANCELLED: CANCELLED (已取消)
+
+    QUEUED --> RUNNING: claim() 认领
     
-    state RUNNING {
-        [*] --> Executing
-        Executing --> Executing: ModelCall / ToolCall
-    }
+    RUNNING --> WAITING_INPUT: 产出交互卡片
+    WAITING_INPUT --> QUEUED: 用户响应 (需继续)
+    WAITING_INPUT --> SUCCEEDED: 用户响应 (直接完成)
+    WAITING_INPUT --> CANCELLED: 用户放弃 / 超时
 
-    RUNNING --> WAITING_INPUT: Agent 挂起 (发现事实缺项/等待用户确认卡片)
-    WAITING_INPUT --> RUNNING: 用户完成交互 (唤醒调度器，创建下一代 Run)
-
-    RUNNING --> SUCCEEDED: 业务目标达成 (提交存证完成)
-    RUNNING --> FAILED: 达到最大重试上限 / 致命业务异常
-    RUNNING --> CANCELLED: 用户主动取消 / 关联实体失效
-
-    WAITING_INPUT --> CANCELLED: 用户放弃或超时关闭
-
-    SUCCEEDED --> [*]
-    FAILED --> [*]
-    CANCELLED --> [*]
+    RUNNING --> QUEUED: 配额耗尽重试
+    RUNNING --> SUCCEEDED: 达成目标存证
+    RUNNING --> FAILED: 重试超限 / 致命异常
+    RUNNING --> CANCELLED: 取消 / 失效
 ```
 
-* **`QUEUED`**：待办工单已持久化，已通过 `dedupeKey` 幂等校验，等待调度器拉起。
-* **`RUNNING`**：已被调度进程持有租约，正由活跃的 `Run` 实例驱动。
-* **`WAITING_INPUT`**：执行循环暂停，工作状态被 `checkpointId` 保存，等待用户外部决策。
-* **`SUCCEEDED` / `FAILED` / `CANCELLED`**：终端归档状态。
+* **`QUEUED`**：待办就绪，等待调度器认领。
+* **`RUNNING`**：已被调度进程持有租约，正由关联的 `Run` 执行中。
+* **`WAITING_INPUT`**：挂起等待用户决策，状态由检查点保存。
+* **`SUCCEEDED` / `FAILED` / `CANCELLED`**：业务终态，不再接受调度。
 
----
-
-### 4.2 Run (单次执行尝试) 生命周期流转
+#### 2. Run (执行生命周期)
 
 ```mermaid
 stateDiagram-v2
-    [*] --> RUNNING: 实例拉起 (加载 Checkpoint / 上下文)
+    RUNNING: RUNNING (执行中)
+    WAITING_INPUT: WAITING_INPUT (等待输入)
+    SUCCEEDED: SUCCEEDED (已完成)
+    FAILED: FAILED (失败)
+    CANCELLED: CANCELLED (已取消)
+    INTERRUPTED: INTERRUPTED (已中断)
 
-    RUNNING --> WAITING_INPUT: 产出确认卡片 / 保存 Checkpoint
-    RUNNING --> SUCCEEDED: 正常推进至终态 / 无挂起调用
-    RUNNING --> FAILED: 触发硬性配额 (5次模型/8次工具/90秒超时) / 代码崩溃
-    RUNNING --> CANCELLED: 执行中收到中断信号
-    RUNNING --> INTERRUPTED: 进程意外闪退 / 租约超时被外部重拾
-
-    WAITING_INPUT --> [*]
-    SUCCEEDED --> [*]
-    FAILED --> [*]
-    CANCELLED --> [*]
-    INTERRUPTED --> [*]
+    RUNNING --> WAITING_INPUT: 挂起等待卡片
+    RUNNING --> SUCCEEDED: 闭环完成
+    RUNNING --> FAILED: 配额超限 / 异常
+    RUNNING --> CANCELLED: 外部取消
+    RUNNING --> INTERRUPTED: 进程中断 / 租约超时
 ```
-
-* **`generation` (代次递增)**：同一 WorkItem 每次从 `WAITING_INPUT` 或 `INTERRUPTED` 重新拉起时，新建一个 Run 实例，`generation` 自动 +1。
-* **`INTERRUPTED`**：当服务器重启或崩溃，未正常标记成功的 Run 被调度器巡检发现租约过期（`leaseUntil < now`），标记为 `INTERRUPTED` 并自动创建下一代 Run 重新从 Checkpoint 恢复。
 
 ---
 
-### 4.3 整体执行与恢复时序图 (Runtime Execution & Recovery Flow)
+### 5.3 运行时核心循环时序 (Runtime Core Loop)
+
+仅保留不可妥协的关键事务边界与恢复点：**原子认领 ➔ 先存 TOOLS 检查点再执行 ➔ 状态一致性提交**：
 
 ```mermaid
 sequenceDiagram
     autonumber
-    participant S as 调度器 (Scheduler)
-    participant W as WorkItem 仓储
-    participant R as Run 运行时
-    participant LLM as 大模型 (TanStack AI)
-    participant T as 工具执行器 (Tools)
-    participant U as 用户界面 (Web/Desktop)
+    participant Caller as Caller (外部调用方)
+    participant Runtime as AgentRuntime (运行时)
+    participant StorePort as StorePort (存储端口)
+    participant ModelPort as ModelPort (模型端口)
+    participant ToolRegistry as ToolRegistry (工具注册中心)
 
-    S->>W: 领取 QUEUED 工单 (锁定租约 30s)
-    S->>R: 创建 Run (generation=1)
-    
-    loop 执行循环 (最多5次模型 / 8次工具)
-        R->>LLM: 组装上下文发送 ModelCall
-        alt 模型请求调用工具
-            LLM-->>R: 返回 tool_calls
-            R->>T: 执行工具 (生成 inputHash)
-            T-->>R: 返回结果并写入 ToolExecution
-        else 模型判定需要用户决策
-            LLM-->>R: 产生交互卡片 (如缺少偏好信息)
-            R->>W: 写入 Checkpoint 快照
-            R->>W: 更新 WorkItem 状态为 WAITING_INPUT
-            R->>U: 推送交互卡片并结束本次 Run
+    Note over Caller,StorePort: 1. 原子认领 (Task + Run + 租约)
+    Caller->>Runtime: claim()
+    Runtime->>StorePort: 原子事务: 锁 Task + 建 Run + 锁租约
+    StorePort-->>Runtime: Task & Run
+
+    Note over Runtime,ToolRegistry: 2. 执行循环与关键检查点
+    loop Run 循环
+        Runtime->>ModelPort: 发送 ModelCall
+        ModelPort-->>Runtime: 返回 tool_calls
+
+        alt 工具调用: 必须先写检查点再执行
+            Runtime->>StorePort: 写入模型消息 + checkpoint(TOOLS, pendingCalls)
+            Runtime->>ToolRegistry: 逐项派发工具 (匹配 ToolExecution 回执幂等重放)
+            ToolRegistry-->>Runtime: 回传执行结果
+            Runtime->>StorePort: 更新检查点已完成项
+        else 触发人机交互卡片 (挂起)
+            Runtime->>StorePort: 原子提交: checkpoint(WAITING_INPUT) + Task(WAITING_INPUT) + 释放租约
+            Runtime-->>Caller: 挂起退出
+        else 无工具调用且达成存证 (完成)
+            Runtime->>StorePort: 原子提交: Task(SUCCEEDED) + Run(SUCCEEDED) + 释放租约
+            Runtime-->>Caller: 完成退出
         end
     end
-
-    Note over R,U: ... 用户数小时后在界面点击完成决策 ...
-
-    U->>W: 写入用户 Response
-    S->>W: 重新领取 WAITING_INPUT 工单
-    S->>R: 创建新 Run (generation=2, 挂载原 Checkpoint)
-    R->>LLM: 恢复上下文继续执行
-    R->>W: 业务完成，更新 WorkItem 为 SUCCEEDED
 ```
+
+---
+
+## 6. 运行时验收准则 (Runtime Acceptance Criteria)
+
+在系统实现与自动化测试中，Agent 模块必须满足以下 12 项严格验收准则：
+
+1. **AC-RUNTIME-01 (原子认领与创建 Run)**：
+   * `AgentRuntime.claim()` 必须在单个数据库事务内完成：选择 `QUEUED` 任务、创建对应 `Run`、更新任务为 `RUNNING`、递增 `generation` 并锁定租约（30s）。杜绝任务已锁定但 Run 悬空的中间态。
+2. **AC-RUNTIME-02 (交互卡即工具调用)**：
+   * 大模型发起用户确认必须调用交互工具（如 `present_interaction`）。由 Application 服务层负责卡片合法性与版本校验并落库，模型文本不可绕过服务直接生成卡片。
+3. **AC-RUNTIME-03 (先存待执行工具再调用)**：
+   * 接收到模型返回的 `tool_calls` 后，必须先将模型消息及 `pendingCalls` 写入 `checkpoint(TOOLS)`，再发起执行。
+   * 工具执行前必须结合 `Task + callId` 校验 `ToolExecution` 回执，保证崩溃恢复时的幂等重放。
+4. **AC-RUNTIME-04 (等待状态一致性提交)**：
+   * 进入等待输入状态时，必须原子提交：`checkpoint(WAITING_INPUT)` + `Task(WAITING_INPUT)` + `Run(WAITING_INPUT)` + 释放租约。
+   * 必须先落库本地可恢复状态，再触发前端推送通知。
+5. **AC-RUNTIME-05 (用户响应由业务服务校验并置回 QUEUED)**：
+   * 外部响应必须通过 Application 校验版本与确认字段，写入 Response 并将卡片更新为 ANSWERED。
+   * 需要后续推进的任务必须更新为 `QUEUED` 状态供调度器重新认领，调度器严禁直接认领 `WAITING_INPUT`。
+6. **AC-RUNTIME-06 (按 Checkpoint 阶段精准恢复)**：
+   * 运行时恢复必须按 Checkpoint Phase 分流：`TOOLS` 补全未完成工具；`WAITING_INPUT` 强制重新查询业务实体最新版本并合入 Response；`MODEL` 验证代次后调用模型；`DONE` 仅校验终态存证，严禁重复调模型。
+7. **AC-RUNTIME-07 (代次并发写屏障)**：
+   * `generation` 随任务领取、恢复或取消单调递增，作为写入时的乐观锁屏障，阻止失效代次写入；多代次关联由 `parentRunId` 追溯。
+8. **AC-RUNTIME-08 (租约超时与预算出口)**：
+   * 执行期间定期续租，整体 Run 执行上限 90 秒；
+   * 预算耗尽但未完成时，任务必须置回 `QUEUED` 进入下一轮重排，严禁标记为成功；业务成功必须校验真实存证。
+9. **AC-RUNTIME-09 (双层消息职责分离与存储边界)**：
+   * **`ModelMessage` 专属于 Checkpoint 运行态**：作为 `checkpoint.messages` 数组元素，记录大模型消息历史与工具协议，参与大模型上下文构建与推进；系统无独立 ModelMessage 仓储；
+   * **`Message` 由服务与仓储管理**：作为存储层 DTO（`sessionId, role, text, taskId`），由 Application 业务服务与仓储负责入库与界面呈现，**Agent 运行时引擎绝不负责 Message 的入库存储**；
+   * **上下文固定规则控制**：按固定窗口与固定整条移除顺序控制体积，保持序列化结构完整；`currentReferences` 仅为快照引用，写入时必须由业务服务严格复验。
+10. **AC-RUNTIME-10 (运行时与调度器解耦与单向驱动边界)**：
+    * **运行时不包含调度器**：`AgentRuntime` 是纯粹被动的执行推进中枢，不包含常驻循环、Timer、Cron 或后台轮询逻辑，保证纯内存与单元测试的高确定性；
+    * **单向驱动与反向零依赖**：外层调度器（`Scheduler`，驻留于宿主服务层）作为“发令员”，通过单向调用 `Runtime.claim()` 驱动任务执行与租约续期；`AgentRuntime` 对 `Scheduler` 零感知、零依赖。
+11. **AC-RUNTIME-11 (基础设施纯抽象依赖边界)**：
+    * **严禁技术细节穿透**：Agent 模块内严禁直接引用具体底层技术库（如 `sqlite3`、`better-sqlite3` 或特定大模型厂商 SDK）；
+    * **纯端口驱动**：存储访问必须统一通过抽象的 `StorePort`，模型交互必须统一通过抽象的 `ModelPort`，保证运行时可在纯内存 Mock 下完成毫秒级自动化测试。
+12. **AC-RUNTIME-12 (业务用例与交互落库非 Agent 边界)**：
+    * **卡片响应与唤醒不属于 Agent 包**：用户点击交互卡片、验证输入、生成 Response、以及将 Task 状态置回 `QUEUED` 的完整流转由 Application 层（`packages/application`）独立完成；Agent 包只负责在任务重回 `QUEUED` 后被外部重新拉起。
+
+---
+
+## 7. 检查点阶段 (Checkpoint Phase) 恢复矩阵
+
+| 检查点阶段 | 恢复时首要动作 | 恢复约束与安全保护 |
+| :--- | :--- | :--- |
+| **`TOOLS`** | 优先遍历 `pendingCalls`，执行未完成工具 | 强制按 `Task + callId` 匹配 `ToolExecution` 回执，命中则幂等重放，未命中才执行；禁止提前跳过调用模型。 |
+| **`WAITING_INPUT`** | 读取并合入最新关联的 `Response` 数据 | **必须全量重新查询**求职画像、岗位、材料的最新业务版本号；若发生版本冲突则提示失效，绝不使用陈旧镜像。 |
+| **`MODEL`** | 验证当前代次（`generation`）与活跃租约 | 检查是否收到取消信号或已生成有效阻塞卡片；确认无阻碍后方可组装上下文发起调用。 |
+| **`DONE`** | 检查最终业务验收准则 | 验证终态存证是否完整，直接流转工作项，**严禁再次重复调用大模型**。 |

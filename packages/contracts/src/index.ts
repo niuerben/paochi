@@ -9,5 +9,6 @@ export * from './agent/tools.js';
 export * from './automation/form.js';
 export * from './automation/interaction.js';
 export * from './system/events.js';
+export * from './system/messages.js';
 export * from './system/api.js';
 export * from './domain.js';

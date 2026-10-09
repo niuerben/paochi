@@ -67,7 +67,7 @@ export const feedbackSchema = base.extend({
   revoked: z.boolean(),
 });
 
-export const taskSchema = base.extend({
+export const preparationSchema = base.extend({
   opportunityId: id,
   jobId: id,
   jobVersion: z.number(),
@@ -86,7 +86,7 @@ export const taskSchema = base.extend({
 });
 
 export const artifactSchema = base.extend({
-  taskId: id,
+  preparationId: id,
   text: z.string().max(30000),
   evidenceIds: z.array(id),
   missing: z.array(z.string()),
@@ -94,7 +94,7 @@ export const artifactSchema = base.extend({
 });
 
 export const applicationSchema = base.extend({
-  taskId: id,
+  preparationId: id,
   jobId: id,
   status: z.enum(['APPLIED', 'TEST', 'INTERVIEW', 'OFFER', 'REJECTED', 'WITHDRAWN']),
   evidence: z.string(),
@@ -132,6 +132,6 @@ export const proposalSchema = base.extend({
 export type Profile = z.infer<typeof profileSchema>;
 export type Job = z.infer<typeof jobSchema>;
 export type Opportunity = z.infer<typeof opportunitySchema>;
-export type Task = z.infer<typeof taskSchema>;
+export type Preparation = z.infer<typeof preparationSchema>;
 export type Offer = z.infer<typeof offerSchema>;
 

@@ -8,14 +8,9 @@ export const sessionSchema = base.extend({
   summaryThrough: z.number().int().nonnegative(),
 });
 
-export const messageSchema = base.extend({
-  sessionId: id,
-  role: z.enum(['user', 'assistant', 'tool']),
-  text: z.string().max(50000),
-  workItemId: id.optional(),
-});
+export { messageSchema, type Message } from '../system/messages.js';
 
-export const workItemSchema = base.extend({
+export const taskSchema = base.extend({
   sessionId: id,
   workflow,
   subject,
@@ -32,7 +27,7 @@ export const workItemSchema = base.extend({
 });
 
 export const runSchema = base.extend({
-  workItemId: id,
+  taskId: id,
   sessionId: id,
   parentRunId: id.optional(),
   generation: z.number(),
@@ -59,7 +54,7 @@ export const modelMessageSchema = z.object({
 });
 
 export const checkpointSchema = base.extend({
-  workItemId: id,
+  taskId: id,
   runId: id,
   messages: z.array(modelMessageSchema),
   context: z.string(),
@@ -72,17 +67,8 @@ export const checkpointSchema = base.extend({
     .default([]),
 });
 
-export const stepSchema = base.extend({
-  runId: id,
-  kind: z.enum(['MODEL_CALL', 'TOOL_CALL']),
-  name: z.string(),
-  status: z.enum(['STARTED', 'COMPLETED', 'FAILED']),
-  input: z.unknown(),
-  output: z.unknown().optional(),
-});
-
 export const toolExecutionSchema = base.extend({
-  workItemId: id,
+  taskId: id,
   callId: z.string(),
   name: z.string(),
   inputHash: z.string(),
@@ -100,11 +86,10 @@ export const usageSchema = base.extend({
 
 export type Session = z.infer<typeof sessionSchema>;
 export type Message = z.infer<typeof messageSchema>;
-export type WorkItem = z.infer<typeof workItemSchema>;
+export type Task = z.infer<typeof taskSchema>;
 export type Run = z.infer<typeof runSchema>;
 export type ModelMessage = z.infer<typeof modelMessageSchema>;
 export type Checkpoint = z.infer<typeof checkpointSchema>;
-export type Step = z.infer<typeof stepSchema>;
 export type ToolExecution = z.infer<typeof toolExecutionSchema>;
 export type Usage = z.infer<typeof usageSchema>;
 

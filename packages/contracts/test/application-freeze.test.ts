@@ -19,7 +19,7 @@ const confirmedAt = '2026-10-07T00:01:00Z';
 const now = '2026-10-07T00:02:00Z';
 const expiresAt = '2026-10-07T00:10:00Z';
 const review = () => observedApplicationReviewSchema.parse({
-  id: id(), observationId: id(), binding: { taskId: id(), jobId: id(), browserSessionId: id(),
+  id: id(), observationId: id(), binding: { preparationId: id(), jobId: id(), browserSessionId: id(),
     pageUrl: 'https://example.com/apply', pageRevision: 'revision-1' },
   material: { artifactId: id(), artifactVersion: 1, resumeVersion: 1 },
   formSnapshotId: id(), observedAt, expiresAt, fields: [{ fieldId: id(), label: '姓名', required: true,
@@ -46,7 +46,7 @@ describe('frozen specification scope', () => {
 const card = () => {
   const current = review();
   return submissionReviewCardSchema.parse({ id: id(), version: 1, createdAt: observedAt, updatedAt: observedAt,
-    sessionId: id(), workItemId: id(), subject: { kind: 'task', id: current.binding.taskId, version: 1 },
+    sessionId: id(), taskId: id(), subject: { kind: 'preparation', id: current.binding.preparationId, version: 1 },
     kind: 'review', title: '审阅并授权提交', explanation: '请检查实际网申内容', acceptsText: false,
     status: 'OPEN', expiresAt, payload: { reviewId: current.id, material: current.material },
     options: [{ id: 'submit', label: '授权提交', intent: 'authorize_submission', requiresConfirmation: true },
@@ -55,7 +55,7 @@ const card = () => {
 const interaction = () => {
   const current = card();
   return { card: current, input: { optionId: 'submit', confirmed: true }, currentReviewId: current.payload.reviewId,
-    currentMaterial: current.payload.material, currentTaskId: current.subject.id, currentTaskVersion: 1, submittedAt: confirmedAt };
+    currentMaterial: current.payload.material, currentPreparationId: current.subject.id, currentPreparationVersion: 1, submittedAt: confirmedAt };
 };
 const revalidation = () => {
   const current = review();
@@ -81,8 +81,8 @@ describe('isolated submission authorization interaction', () => {
       card: { ...input.card, status: 'ANSWERED' } }).success).toBe(false);
     expect(submissionAuthorizationInteractionSchema.safeParse({ ...input, submittedAt: expiresAt }).success).toBe(false);
     expect(submissionAuthorizationInteractionSchema.safeParse({ ...input, currentReviewId: id() }).success).toBe(false);
-    expect(submissionAuthorizationInteractionSchema.safeParse({ ...input, currentTaskId: id() }).success).toBe(false);
-    expect(submissionAuthorizationInteractionSchema.safeParse({ ...input, currentTaskVersion: 2 }).success).toBe(false);
+    expect(submissionAuthorizationInteractionSchema.safeParse({ ...input, currentPreparationId: id() }).success).toBe(false);
+    expect(submissionAuthorizationInteractionSchema.safeParse({ ...input, currentPreparationVersion: 2 }).success).toBe(false);
     expect(submissionAuthorizationInteractionSchema.safeParse({ ...input,
       currentMaterial: { ...input.currentMaterial, artifactVersion: 2 } }).success).toBe(false);
   });
@@ -133,7 +133,7 @@ describe('browser entry and fresh observations', () => {
     const current = review();
     const snapshot = { id: current.formSnapshotId, binding: current.binding, observedAt,
       fields: [], attachments: [], access: 'AVAILABLE' };
-    expect(browserApplicationToolSpecs.open_application_form.input.safeParse({ taskId: id(), jobId: id() }).success).toBe(true);
+    expect(browserApplicationToolSpecs.open_application_form.input.safeParse({ preparationId: id(), jobId: id() }).success).toBe(true);
     expect(browserApplicationToolSpecs.open_application_form.output.safeParse(snapshot).success).toBe(false);
     expect(browserApplicationToolSpecs.open_application_form.output.safeParse({ ...snapshot, observationId: id() }).success).toBe(true);
     expect(applicationFormSnapshotSchema.safeParse(snapshot).success).toBe(true);

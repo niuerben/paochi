@@ -37,7 +37,7 @@ export const triggerRuleSchema = base.extend({
 export const triggerOccurrenceSchema = base.extend({
   key: z.string(),
   kind: z.string(),
-  workItemId: id.optional(),
+  taskId: id.optional(),
 });
 export const sourceSchema = base.extend({
   board: z.string().regex(/^[a-zA-Z0-9_-]+$/),

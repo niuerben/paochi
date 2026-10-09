@@ -5,7 +5,7 @@ import {
   evidenceSchema,
   jobSchema,
   applicationSchema,
-  taskSchema,
+  preparationSchema,
   artifactSchema,
   offerSchema,
   assessmentSchema,
@@ -30,7 +30,7 @@ export const toolSpecs = {
     description: '读取当前申请或任务的材料、进展和 Offer。',
     input: z.object({ id }),
     output: z.object({
-      task: taskSchema.nullable(),
+      preparation: preparationSchema.nullable(),
       application: applicationSchema.nullable(),
       artifacts: z.array(artifactSchema),
       offers: z.array(offerSchema),
@@ -69,8 +69,8 @@ export const toolSpecs = {
     description:
       '保存当前准备任务的草稿与缺失项。职业事实引用用户资料或用户确认的画像事实依据；反馈和模型自述不能证明经历，事实依据不足列入 missing。',
     input: z.object({
-      taskId: id,
-      taskVersion: z.number().int().positive(),
+      preparationId: id,
+      preparationVersion: z.number().int().positive(),
       text: z.string().min(1).max(30000),
       evidenceIds: z.array(id),
       missing: z.array(z.string()).max(30),
@@ -161,8 +161,8 @@ import {
 } from '../career/materials.js';
 
 const materialContext = {
-  taskId: id,
-  taskVersion: z.number().int().positive(),
+  preparationId: id,
+  preparationVersion: z.number().int().positive(),
   artifactId: id,
   artifactVersion: z.number().int().positive(),
 };
@@ -172,7 +172,7 @@ export const materialToolSpecs = {
     description: '获取固定网页快照的下一批字段；先 DEFINE 完整映射，再 ANSWERS 保存答案。不重新读取浏览器。',
     input: z.object({ ...materialContext, formSnapshotId: id, phase: z.enum(['DEFINE', 'ANSWERS']) }),
     output: formBatchReceiptSchema.extend({
-      taskVersion: z.number().int().positive(), artifactId: id, formSnapshotId: id,
+      preparationVersion: z.number().int().positive(), artifactId: id, formSnapshotId: id,
       fields: z.array(z.object({
         id, label: z.string(), type: z.enum(['TEXT', 'URL', 'CHOICE']), required: z.boolean(),
         category: z.enum(['FACT', 'PREFERENCE', 'NARRATIVE']).optional(), fieldVersion: z.number().int().positive().optional(),
@@ -189,7 +189,7 @@ export const materialToolSpecs = {
   },
   get_form_field_choices: {
     description: '仅查询当前观察快照中的选项，长列表按文本过滤、分页，不代表网站全部选项。',
-    input: z.object({ taskId: id, batchId: id, fieldId: id, query: z.string().max(300).default(''), offset: z.number().int().nonnegative().default(0) }),
+    input: z.object({ preparationId: id, batchId: id, fieldId: id, query: z.string().max(300).default(''), offset: z.number().int().nonnegative().default(0) }),
     output: z.object({ choices: z.array(z.string()), total: z.number().int(), nextOffset: z.number().int().nullable() }), write: false,
   },
   save_form_answers_batch: {
@@ -201,7 +201,7 @@ export const materialToolSpecs = {
   },
   get_material_context: {
     description: '读取当前任务简历正文、表单字段、逐项版本和缺失项，不读取其他任务材料。',
-    input: z.object({ taskId: id }),
+    input: z.object({ preparationId: id }),
     output: structuredArtifactSchema,
     write: false,
   },
@@ -307,7 +307,7 @@ const browserContext = {
 export const browserApplicationToolSpecs = {
   open_application_form: {
     description: '由服务端解析当前任务与岗位的已验证申请 URL，建立浏览器会话并返回首次实际观察；不接受模型猜测的页面版本或任意 URL。',
-    input: z.object({ taskId: id, jobId: id }),
+    input: z.object({ preparationId: id, jobId: id }),
     output: observedApplicationFormSchema,
     write: true,
   },

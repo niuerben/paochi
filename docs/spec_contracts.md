@@ -22,16 +22,17 @@ packages/contracts/
 │   │   ├── policies.ts   # [P0] 操作安全边界、执行红线策略与人工审批规则
 │   │   └── registry.ts   # 全局实体注册表 (schemas / EntityKind 统一映射，彻底解耦反向依赖)
 │   ├── career/           # 2. Career Domain (纯求职业务领域)
-│   │   ├── index.ts      # [P1] 纯求职业务实体模型 (Profile, Job, Opportunity, Task, Artifact, Application, Offer)
+│   │   ├── index.ts      # [P1] 纯求职业务实体模型 (Profile, Job, Opportunity, Preparation, Artifact, Application, Offer)
 │   │   ├── materials.ts  # [P3] 简历/求职信针对性定制材料版本模型、差异对比与批处理契约
 │   │   └── sources.ts    # [P6] 外部招聘渠道（Greenhouse）链接验证与文本抓取协议
 │   ├── agent/            # 3. Agent System (智能体运行时与工具协议)
-│   │   ├── index.ts      # [P1] Agent 运行态 (Session, Message, WorkItem, Run, Step, Checkpoint, Usage)
+│   │   ├── index.ts      # [P1] Agent 运行态契约 (Session, Task, Run, Checkpoint, Usage)
 │   │   └── tools.ts      # [P4] 暴露给大模型的 Function Call 工具参数 Schema (toolSpecs)
 │   ├── automation/       # 4. Automation & Interaction (网页自动化与人机协同)
 │   │   ├── form.ts       # [P2] 自动化表单快照、预检 (Revalidation) 与回读核验 (Verification) 协议
 │   │   └── interaction.ts# [P5] 人机协同决策卡片、人工接管与审批意图定义
-│   ├── system/           # 5. System & Transport (系统服务与网络传输)
+│   ├── system/           # 5. System & Transport (系统服务、持久化消息与网络传输)
+│   │   ├── messages.ts   # [P1] 业务持久化消息 DTO (Message: 用于会话记录与界面展示，由服务与仓储管理)
 │   │   ├── events.ts     # [P7] 系统通知规则、触发器与领域事件流定义
 │   │   └── api.ts        # [P7] HTTP 路由请求/响应结构体与激活状态映射
 │   ├── domain.ts         # 向后兼容转发出口 (统一 re-export career + agent + registry)

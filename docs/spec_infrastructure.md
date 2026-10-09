@@ -29,6 +29,9 @@ packages/infrastructure/
 
 1. **数据库单实例与短事务**：
    * 采用 SQLite WAL 模式，所有查询读写严禁长期持有事务锁；写操作完成后立即释放。
-2. **浏览器驱动隔离**：
+2. **持久化模型与入库职责划分**：
+   * `Message`（会话消息 DTO，含 `sessionId`、`role`、`text`、`workItemId`）由业务服务（`CareerService`）组装并通过 SQLite 仓储进行持久化入库，界面负责展示；
+   * **Agent 运行时引擎绝不负责 Message 的入库存储**，Agent 仅与 `Checkpoint` 内的 `ModelMessage`（大模型协议消息数组）交互。
+3. **浏览器驱动隔离**：
    * 页面操作只允许读取 DOM 结构与执行安全控件操作，严格禁止在页面上下文注入未授权的动态执行脚本；
    * 填报操作后必须进行全量真实值回读核验，回读数据大小上限设防（不超过 10,000 Unicode 字符）。
