@@ -22,7 +22,7 @@
 
 ### 2.1 上下文装配与保真测试集 (`packages/agent/test/context.test.ts`)
 
-本套件严格对齐 `docs/spec_agent.md` 中的 **AC-RUNTIME-13** 验收准则，覆盖大模型上下文装配时的硬性边界防护：
+本套件严格对齐 `docs/spec_agent.md` 中的 **AC-RUNTIME-13** 验收准则，测试入口函数必须唯一命名为 **`buildContext`**（实现契约 `buildContext = (input: ContextInput) => ContextOutput`，严禁出现 `ContextBuilder` 等别名），覆盖大模型上下文装配时的硬性边界防护：
 
 | 用例编号 | 测试名称 | 被测规则与断言目标 | 契约对齐依据 |
 | :--- | :--- | :--- | :--- |

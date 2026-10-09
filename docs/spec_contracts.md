@@ -27,7 +27,8 @@ packages/contracts/
 │   │   └── sources.ts    # [P6] 外部招聘渠道（Greenhouse）链接验证与文本抓取协议
 │   ├── agent/            # 3. Agent System (智能体运行时与工具协议)
 │   │   ├── index.ts      # [P1] Agent 运行态契约 (Session, Task, Run, Checkpoint, Usage)
-│   │   └── tools.ts      # [P4] 暴露给大模型的 Function Call 工具参数 Schema (toolSpecs)
+│   │   ├── tools.ts      # [P4] 暴露给大模型的 Function Call 工具参数 Schema (toolSpecs)
+│   │   └── context.ts    # [P1] 上下文装配引擎契约 (contextInputSchema, contextOutputSchema, ContextBuilder 签名)
 │   ├── automation/       # 4. Automation & Interaction (网页自动化与人机协同)
 │   │   ├── form.ts       # [P2] 自动化表单快照、预检 (Revalidation) 与回读核验 (Verification) 协议
 │   │   └── interaction.ts# [P5] 人机协同决策卡片、人工接管与审批意图定义
@@ -38,6 +39,34 @@ packages/contracts/
 │   ├── domain.ts         # 向后兼容转发出口 (统一 re-export career + agent + registry)
 │   └── index.ts          # 统一 Barrel Export 入口
 └── test/                 # 契约严格性与 Schema 边界校验测试
+```
+
+---
+
+### 2.1 上下文装配契约规范 (`src/agent/context.ts`)
+
+为保证 Agent 模块对外装配大模型上下文的确定性，定义如下输入输出数据结构与对外函数类型契约：
+
+```typescript
+// 1. 装配引擎入参契约
+export const contextInputSchema = z.object({
+  task: taskSchema,
+  profile: profileSchema,
+  evidences: z.array(evidenceSchema),
+  messages: z.array(messageSchema),
+  session: sessionSchema,
+});
+export type ContextInput = z.infer<typeof contextInputSchema>;
+
+// 2. 装配引擎出参契约
+export const contextOutputSchema = z.object({
+  context: z.string(),                  // 组装生成的大模型上下文提示词文本
+  profileVersion: z.number().int().positive(), // 当前生效的求职画像实体版本号
+});
+export type ContextOutput = z.infer<typeof contextOutputSchema>;
+
+// 3. 对外标准函数签名契约 (严守零别名：函数必须唯一名 buildContext，禁止出现 ContextBuilder 等别名)
+export type buildContext = (input: ContextInput) => ContextOutput;
 ```
 
 ---
