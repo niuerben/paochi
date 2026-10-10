@@ -130,6 +130,7 @@ export const proposalSchema = base.extend({
 });
 
 export type Profile = z.infer<typeof profileSchema>;
+export type Evidence = z.infer<typeof evidenceSchema>;
 export type Job = z.infer<typeof jobSchema>;
 export type Opportunity = z.infer<typeof opportunitySchema>;
 export type Preparation = z.infer<typeof preparationSchema>;

@@ -15,9 +15,7 @@ import {
   sessionSchema,
   contextInputSchema,
   contextOutputSchema,
-} from '../../contracts/src/index.js';
-// 引入 Codex 待实现的模块入口
-// @ts-expect-error 待 Codex 编写 packages/agent/src/context.ts 后由实际实现提供
+} from '@paochi/contracts';
 import { buildContext } from '../src/context.js';
 
 // AC-RUNTIME-13 测试验收标准上限

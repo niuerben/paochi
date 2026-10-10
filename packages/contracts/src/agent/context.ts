@@ -1,5 +1,6 @@
 import { z } from 'zod';
-import { taskSchema, sessionSchema } from './index.js';
+import { taskSchema } from './runtime.js';
+import { sessionSchema } from './session.js';
 import { profileSchema, evidenceSchema } from '../career/index.js';
 import { messageSchema } from '../system/messages.js';
 

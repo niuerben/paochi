@@ -32,14 +32,32 @@
 | **TC-04** | 会话摘要游标单调递增 | 压缩历史会话记录时，`summaryThrough` 游标必须严格单调递增（`through > session.summaryThrough`），禁止向后倒退或覆盖截取，防止重复压缩或历史丢失。 | `sessionSchema.summaryThrough`<br>AC-RUNTIME-15 |
 | **TC-05** | 实体版本只读防篡改 | 上下文中的实体版本号（如 `profile.version`）仅作为只读快照供模型理解，大模型无权自增伪造版本号，外部业务写入时由乐观锁按数据库真实最新版本校验。 | `common.subject`<br>AC-RUNTIME-16 |
 
+### 2.2 运行时执行中枢测试集 (`packages/agent/test/runtime.test.ts`)
+
+本套件严格对齐 `docs/spec_agent.md` 中的 **AC-RUNTIME-01 至 AC-RUNTIME-08** 验收准则，测试入口类必须唯一命名为 **`AgentRuntime`**（对外接口为 `claim`、`run`、`resume`，严禁私造别名），基于官方导出的端口协议（`RuntimeStorePort`、`ModelPort`、`ToolRegistryPort`）进行纯内存高保真断言：
+
+| 用例编号 | 测试名称 | 被测规则与断言目标 | 契约对齐依据 |
+| :--- | :--- | :--- | :--- |
+| **TC-01** | 原子认领与创建 Run | `claim` 必须在单事务内原子认领 `QUEUED` 任务，生成关联 `Run`，任务与 Run 的 `generation` 单调递增且一致，锁定 30 秒租约。 | AC-RUNTIME-01<br>`taskSchema`, `runSchema` |
+| **TC-02** | 先写检查点再执行工具 | `run` 收到大模型工具调用指令时，必须先将 `phase: 'TOOLS'` 及 `pendingCalls` 落盘 Checkpoint，严格在真实工具执行之前（WAL 预写原则）。 | AC-RUNTIME-03<br>`checkpointSchema.pendingCalls` |
+| **TC-03** | 工具执行回执幂等重放 | `run` 执行工具前查验已存在回执（`ToolExecution`），命中时直接复用结果，杜绝重复调用底层工具，保障故障恢复幂等性。 | AC-RUNTIME-03<br>`toolExecutionSchema` |
+| **TC-04** | 等待输入状态一致性提交 | 遇到人机交互阻断卡片时，原子提交 `checkpoint(WAITING_INPUT)` + `Task/Run(WAITING_INPUT)` 并释放租约（`leaseUntil` 置空）。 | AC-RUNTIME-04<br>`checkpointSchema.phase` |
+| **TC-05** | 按 Checkpoint 阶段精准恢复 | `resume` 恢复执行时按 Phase 精准分流；若检查点已到达 `DONE` 终态，仅校验结果，**绝不重复调用大模型**。 | AC-RUNTIME-06<br>`checkpointSchema.phase` |
+| **TC-06** | 代次并发写屏障 | `run` 遭遇代次冲突（当前 Run 的 generation 滞后于数据库任务最新 generation）时，触发写屏障阻断执行，防止过期写入。 | AC-RUNTIME-07<br>`taskSchema.generation` |
+| **TC-07** | 预算边界与熔断重排 | 边界值测试（设上限为 2 轮）：<br>1. **断言 1（刚好没事）**：第 1、2 轮内正常推进，任务维持 `RUNNING` 且持有租约；<br>2. **断言 2（超限一次立刻出事）**：欲进入第 3 轮时立刻熔断，调用次数卡死在 2，任务置回 `QUEUED` 并释放租约，Run 状态置为 `INTERRUPTED`。 | AC-RUNTIME-08<br>`taskSchema.status` |
+
 ---
 
 ## 3. 测试运行与检验标准
 
-运行当前 Agent 模块测试命令：
+运行 Agent 模块测试命令：
 ```bash
+# 运行上下文构建测试集
 npx vitest run packages/agent/test/context.test.ts
+
+# 运行运行时执行中枢测试集
+npx vitest run packages/agent/test/runtime.test.ts
 ```
 
-* **准入指标**：全部 5 项测试用例必须 100% 亮绿通过；
+* **准入指标**：全部测试用例必须 100% 亮绿通过；
 * **测试耗时**：纯内存契约断言，单套件执行耗时要求在 100ms 以内（不依赖真实数据库与外部网络）。

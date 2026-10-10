@@ -16,12 +16,12 @@
 ```text
 packages/agent/
 ├── src/
-│   ├── context/          # 上下文装配器：事实聚合、固定窗口裁剪、快照引用注入与结构保全
-│   ├── runtime/          # 执行引擎：Run 调度循环、租约控制、代次隔离、硬性配额与检查点推进
-│   ├── workflows/        # 核心业务流水线：机会扫描 (scan-opportunities) 与投递 (prepare-and-apply)
-│   ├── memory/           # 记忆管理器：会话历史摘录 (summarizeSession) 与覆盖位置推进
-│   ├── tools/            # 工具执行网关：权限校验、超时熔断、ToolExecution 回执持久化
-│   └── index.ts          # Agent 引擎入口与工厂函数
+│   ├── context.ts        # 上下文装配器：事实聚合、固定窗口裁剪与结构保全 (导出 buildContext)
+│   ├── runtime.ts        # 执行中枢引擎：Run 调度循环、租约控制、代次隔离与检查点推进 (导出 AgentRuntime)
+│   ├── workflows.ts      # 业务流水线剧本：机会扫描 (scan-opportunities) 与投递 (prepare-and-apply) 编排
+│   ├── memory.ts         # 记忆管理器：会话历史摘要生成 (summarizeSession) 与覆盖游标推进
+│   ├── tools.ts          # 工具注册中心：白名单拦截、超时熔断与执行回执核验 (导出 ToolRegistry)
+│   └── index.ts          # Agent 统一导出入口
 └── test/                 # 运行循环、中断重试、上下文裁剪与检查点恢复测试
 ```
 
@@ -78,15 +78,15 @@ flowchart TD
    * 驱动大模型调用，协调 `tools` 执行外部动作，并在每一步将模型交互与工具结果写入检查点（Checkpoint）；
    * 全程维持租约心跳，防范进程崩溃，提供基于检查点的高可用恢复。
 5. **`ToolRegistry` (工具注册中心)**：
-   * 对应代码实现 `packages/agent/src/tools/index.ts` 中的 `ToolRegistry` 类；
+   * 对应代码实现 `packages/agent/src/tools.ts` 中的 `ToolRegistry` 类；
    * 依据契约 `toolSpecs`、`toolPolicies` 动态生成向模型暴露的工具定义清单；
    * 负责工具调用的白名单拦截、参数强校验、结合 `Task + callId` 查验 `ToolExecution` 回执实现幂等重放，并将副作用回执安全落库。
 
 ---
 
-## 4. 核心机制一：Context 上下文装配引擎
+## 4. 核心机制一：Context 上下文装配引擎 (`context.ts`)
 
-`Context Builder` 的核心目标是向大模型提供自洽、准确且不超限的数据视图，涵盖多源事实投影与保真体积控制两部分。
+`context.ts` 的核心目标是通过纯函数 `buildContext` 向大模型提供自洽、准确且不超限的数据视图，涵盖多源事实投影与保真体积控制两部分。
 
 ### 4.1 多源业务快照投影
 
@@ -112,9 +112,9 @@ flowchart TD
 
 ---
 
-## 5. 核心机制二：Runtime 执行中枢与状态流转
+## 5. 核心机制二：Runtime 执行中枢与状态流转 (`runtime.ts`)
 
-`Agent Runtime` 负责在不可靠的外部环境下，保障任务执行的确定性、租约活性与状态一致性。
+`packages/agent/src/runtime.ts`（导出 `AgentRuntime` 类）负责在不可靠的外部环境下，保障任务执行的确定性、租约活性与状态一致性。
 
 ### 5.1 实体职责分工与分层边界
 

@@ -26,9 +26,10 @@ packages/contracts/
 │   │   ├── materials.ts  # [P3] 简历/求职信针对性定制材料版本模型、差异对比与批处理契约
 │   │   └── sources.ts    # [P6] 外部招聘渠道（Greenhouse）链接验证与文本抓取协议
 │   ├── agent/            # 3. Agent System (智能体运行时与工具协议)
-│   │   ├── index.ts      # [P1] Agent 运行态契约 (Session, Task, Run, Checkpoint, Usage)
+│   │   ├── index.ts      # [P1] Agent 运行态实体 (Session, Task, Run, Checkpoint, Usage)
 │   │   ├── tools.ts      # [P4] 暴露给大模型的 Function Call 工具参数 Schema (toolSpecs)
-│   │   └── context.ts    # [P1] 上下文装配引擎契约 (contextInputSchema, contextOutputSchema, ContextBuilder 签名)
+│   │   ├── context.ts    # [P1] 上下文装配引擎契约 (contextInputSchema, contextOutputSchema, buildContext 签名)
+│   │   └── runtime.ts    # [P1] 运行时执行中枢契约 (claim/run/resume 契约与 RuntimeStorePort/ModelPort 抽象接口)
 │   ├── automation/       # 4. Automation & Interaction (网页自动化与人机协同)
 │   │   ├── form.ts       # [P2] 自动化表单快照、预检 (Revalidation) 与回读核验 (Verification) 协议
 │   │   └── interaction.ts# [P5] 人机协同决策卡片、人工接管与审批意图定义
@@ -67,6 +68,39 @@ export type ContextOutput = z.infer<typeof contextOutputSchema>;
 
 // 3. 对外标准函数签名契约 (严守零别名：函数必须唯一名 buildContext，禁止出现 ContextBuilder 等别名)
 export type buildContext = (input: ContextInput) => ContextOutput;
+```
+
+### 2.2 运行时执行中枢契约规范 (`src/agent/runtime.ts`)
+
+为保证 Agent 运行时引擎的确定性、零别名与纯抽象依赖隔离，定义如下数据结构与外部依赖接口：
+
+```typescript
+// 1. 核心外部接口输入/输出契约
+export const claimInputSchema = z.object({ taskId: id });
+export const claimOutputSchema = z.object({ task: taskSchema, run: runSchema });
+
+export const runInputSchema = z.object({ runId: id });
+export const runOutputSchema = z.object({
+  status: z.enum(['RUNNING', 'WAITING_INPUT', 'SUCCEEDED', 'FAILED', 'CANCELLED', 'INTERRUPTED']),
+  run: runSchema,
+  checkpoint: checkpointSchema.optional(),
+});
+
+export const resumeInputSchema = z.object({ taskId: id });
+export const resumeOutputSchema = z.object({ task: taskSchema, run: runSchema });
+
+// 2. 外部依赖抽象接口契约 (Ports)
+export interface RuntimeStorePort {
+  claimTask(taskId: string, leaseDurationMs: number): Promise<{ task: Task; run: Run }>;
+  saveCheckpoint(checkpoint: Checkpoint): Promise<void>;
+  getLatestCheckpoint(taskId: string): Promise<Checkpoint | undefined>;
+  commitTask(taskId: string, runId: string, status: Task['status']): Promise<void>;
+}
+
+// 3. 对外标准异步函数签名契约 (严守零别名：claim, run, resume)
+export type claim = (taskId: string) => Promise<ClaimOutput>;
+export type run = (runId: string) => Promise<RunOutput>;
+export type resume = (taskId: string) => Promise<ResumeOutput>;
 ```
 
 ---

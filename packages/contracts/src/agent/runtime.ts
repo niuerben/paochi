@@ -1,0 +1,183 @@
+import { z } from 'zod';
+import { base, date, id, subject, workflow } from '../foundations/common.js';
+
+/**
+ * 1. 运行时长任务实体契约 (Task)
+ * 记录工作流目标、当前代次 (generation)、租约心跳 (leaseUntil) 与检查点索引
+ */
+export const taskSchema = base.extend({
+  sessionId: id,
+  workflow,
+  subject,
+  reason: z.string(),
+  payload: z.record(z.string(), z.unknown()),
+  dedupeKey: z.string(),
+  status: z.enum(['QUEUED', 'RUNNING', 'WAITING_INPUT', 'SUCCEEDED', 'FAILED', 'CANCELLED']),
+  generation: z.number().int(),
+  attempts: z.number().int(),
+  leaseUntil: date.optional(),
+  lastRunId: id.optional(),
+  checkpointId: id.optional(),
+  error: z.string().optional(),
+});
+export type Task = z.infer<typeof taskSchema>;
+
+/**
+ * 2. 运行时单次执行轨迹实体契约 (Run)
+ * 记录执行代次序号 (generation)、模型调用次数、工具调用次数与终态
+ */
+export const runSchema = base.extend({
+  taskId: id,
+  sessionId: id,
+  parentRunId: id.optional(),
+  generation: z.number(),
+  status: z.enum(['RUNNING', 'SUCCEEDED', 'WAITING_INPUT', 'FAILED', 'CANCELLED', 'INTERRUPTED']),
+  modelCalls: z.number(),
+  toolCalls: z.number(),
+  finishedAt: date.optional(),
+  error: z.string().optional(),
+});
+export type Run = z.infer<typeof runSchema>;
+
+/**
+ * 3. 运行态大模型底层协议消息 (ModelMessage)
+ * 专属于 Checkpoint 运行态与 Function Call 协议交互，系统无独立仓储
+ */
+export const modelMessageSchema = z.object({
+  role: z.enum(['user', 'assistant', 'tool']),
+  content: z.string().nullable(),
+  tool_calls: z
+    .array(
+      z.object({
+        id: z.string(),
+        type: z.literal('function'),
+        function: z.object({ name: z.string(), arguments: z.string() }),
+      }),
+    )
+    .optional(),
+  tool_call_id: z.string().optional(),
+});
+export type ModelMessage = z.infer<typeof modelMessageSchema>;
+
+/**
+ * 4. 运行时崩溃恢复检查点实体契约 (Checkpoint)
+ * 记录当前任务阶段指针 (phase)、消息历史、装配上下文与待执行工具
+ */
+export const checkpointSchema = base.extend({
+  taskId: id,
+  runId: id,
+  messages: z.array(modelMessageSchema),
+  context: z.string(),
+  profileVersion: z.number(),
+  phase: z.enum(['MODEL', 'TOOLS', 'WAITING_INPUT', 'DONE']),
+  modelCalls: z.number(),
+  toolCalls: z.number(),
+  pendingCalls: z
+    .array(z.object({ id: z.string(), name: z.string(), input: z.unknown() }))
+    .default([]),
+});
+export type Checkpoint = z.infer<typeof checkpointSchema>;
+
+/**
+ * 5. 运行时工具执行回执实体契约 (ToolExecution)
+ * 记录工具调用的输入哈希与执行结果，用于崩溃恢复时的幂等重放
+ */
+export const toolExecutionSchema = base.extend({
+  taskId: id,
+  callId: z.string(),
+  name: z.string(),
+  inputHash: z.string(),
+  result: z.unknown(),
+});
+export type ToolExecution = z.infer<typeof toolExecutionSchema>;
+
+/**
+ * 6. 运行时模型调用配额与消耗实体契约 (Usage)
+ */
+export const usageSchema = base.extend({
+  runId: id,
+  model: z.string(),
+  inputTokens: z.number(),
+  outputTokens: z.number(),
+  attempt: z.number(),
+  failed: z.boolean(),
+});
+export type Usage = z.infer<typeof usageSchema>;
+
+/**
+ * 7. 核心操作输入/输出契约 (claim, run, resume)
+ */
+export const claimInputSchema = z.object({
+  taskId: id,
+});
+export type ClaimInput = z.infer<typeof claimInputSchema>;
+
+export const claimOutputSchema = z.object({
+  task: taskSchema,
+  run: runSchema,
+});
+export type ClaimOutput = z.infer<typeof claimOutputSchema>;
+
+export const runInputSchema = z.object({
+  runId: id,
+});
+export type RunInput = z.infer<typeof runInputSchema>;
+
+export const runOutputSchema = z.object({
+  status: z.enum(['RUNNING', 'WAITING_INPUT', 'SUCCEEDED', 'FAILED', 'CANCELLED', 'INTERRUPTED']),
+  run: runSchema,
+  checkpoint: checkpointSchema.optional(),
+});
+export type RunOutput = z.infer<typeof runOutputSchema>;
+
+export const resumeInputSchema = z.object({
+  taskId: id,
+});
+export type ResumeInput = z.infer<typeof resumeInputSchema>;
+
+export const resumeOutputSchema = z.object({
+  task: taskSchema,
+  run: runSchema,
+});
+export type ResumeOutput = z.infer<typeof resumeOutputSchema>;
+
+/**
+ * 8. Runtime 外部依赖抽象端口契约 (Ports)
+ */
+export interface RuntimeStorePort {
+  claimTask(taskId: string, leaseDurationMs: number): Promise<{ task: Task; run: Run }>;
+  saveCheckpoint(checkpoint: Checkpoint): Promise<void>;
+  getLatestCheckpoint(taskId: string): Promise<Checkpoint | undefined>;
+  commitTask(taskId: string, runId: string, status: Task['status']): Promise<void>;
+}
+
+export interface ModelPort {
+  callModel(params: {
+    messages: unknown[];
+    tools?: unknown[];
+  }): Promise<{
+    text?: string;
+    tool_calls?: Array<{ id: string; name: string; arguments: string }>;
+  }>;
+}
+
+export interface ToolRegistryPort {
+  getDefinitions(workflow: string): unknown[];
+  execute(call: { id: string; name: string; input: unknown }, task: Task): Promise<unknown>;
+}
+
+/**
+ * 9. Runtime 构造依赖注入契约
+ */
+export interface AgentRuntimeDeps {
+  store: RuntimeStorePort;
+  model?: ModelPort;
+  tools?: ToolRegistryPort;
+}
+
+/**
+ * 10. AgentRuntime 对外标准函数签名契约 (严守零别名政策)
+ */
+export type claim = (taskId: string) => Promise<ClaimOutput>;
+export type run = (runId: string) => Promise<RunOutput>;
+export type resume = (taskId: string) => Promise<ResumeOutput>;

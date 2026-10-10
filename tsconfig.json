@@ -9,7 +9,10 @@
     "esModuleInterop": true,
     "skipLibCheck": true,
     "types": ["node", "vite/client"],
-    "allowImportingTsExtensions": true
+    "allowImportingTsExtensions": true,
+    "paths": {
+      "@paochi/contracts": ["./packages/contracts/src/index.ts"]
+    }
   },
   "include": [
     "apps/**/*.ts",
