@@ -18,6 +18,7 @@ import {
   evidenceUsePolicy,
   recoveryPolicy,
   deliveryPolicy,
+  runtimePolicy,
   contractErrors,
 } from '../src/foundations/policies.js';
 
@@ -225,6 +226,14 @@ describe('delivery acknowledgment contracts', () => {
     expect(contractErrors.DELIVERY_DEVICE_MISMATCH).toEqual({ status: 403, retryable: false });
     expect(contractErrors.DELIVERY_LEASE_EXPIRED).toEqual({ status: 409, retryable: false });
     expect(contractErrors.DELIVERY_STATE_CONFLICT).toEqual({ status: 409, retryable: false });
+  });
+
+  it('defines baseline runtime budget and lease policies', () => {
+    expect(runtimePolicy.defaultLeaseMs).toBe(30_000);
+    expect(runtimePolicy.maxRunDurationMs).toBe(90_000);
+    expect(runtimePolicy.maxModelCalls).toBe(5);
+    expect(runtimePolicy.maxToolCalls).toBe(8);
+    expect(runtimePolicy.heartbeatIntervalMs).toBe(10_000);
   });
 });
 

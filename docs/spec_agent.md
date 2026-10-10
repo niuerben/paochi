@@ -33,31 +33,32 @@ Agent 内部由五个职能模块协同配合，以 **Runtime** 为循环控制�
 
 ```mermaid
 flowchart TD
-    subgraph INPUT["输入源"]
-        Workflow["Workflow (工作流)"]
-        Memory["Memory (会话记忆)"]
-        Store["Store (存储接口)"]
+    subgraph INPUT_CONTRACTS["输入契约模型"]
+        Task["Task"]
+        Session["Session"]
+        Profile["Profile"]
+        Evidence["Evidence"]
     end
 
-    Context["ContextBuilder (上下文装配器)"]
+    buildContext["buildContext"]
 
-    Workflow -->|"注入剧本与 Prompt"| Context
-    Memory -->|"注入历史摘要"| Context
-    Store -->|"注入画像与证据快照"| Context
+    Task -->|"task"| buildContext
+    Session -->|"session"| buildContext
+    Profile -->|"profile"| buildContext
+    Evidence -->|"evidences"| buildContext
 
-    subgraph CORE["核心"]
-        Runtime["AgentRuntime (运行时)"]
-        ModelPort["ModelPort (模型端口)"]
-        ToolRegistry["ToolRegistry (工具注册中心)"]
+    subgraph RUNTIME_BOUNDARIES["运行时核心契约边界"]
+        AgentRuntime["AgentRuntime"]
+        ModelPort["ModelPort"]
+        ToolRegistryPort["ToolRegistryPort"]
+        RuntimeStorePort["RuntimeStorePort"]
     end
 
-    Context -->|"交付装配上下文"| Runtime
+    buildContext -->|"ContextOutput"| AgentRuntime
 
-    Runtime -->|"发起模型调用"| ModelPort
-    ModelPort -->|"返回响应"| Runtime
-
-    Runtime -->|"分派工具调用"| ToolRegistry
-    ToolRegistry -->|"回传执行回执"| Runtime
+    AgentRuntime <-->|"callModel"| ModelPort
+    AgentRuntime <-->|"execute"| ToolRegistryPort
+    AgentRuntime <-->|"claimTask / saveCheckpoint / commitTask"| RuntimeStorePort
 ```
 
 ### 五大模块职责与协作关系
@@ -177,43 +178,62 @@ stateDiagram-v2
 
 ---
 
-### 5.3 运行时核心循环时序 (Runtime Core Loop)
+### 5.3 运行时核心协作与契约边界模型 (Runtime Collaboration & Contract Boundaries)
 
-仅保留不可妥协的关键事务边界与恢复点：**原子认领 ➔ 先存 TOOLS 检查点再执行 ➔ 状态一致性提交**：
+`AgentRuntime` 作为执行中枢，对外导出标准操作契约，驱动大模型与工具端口，并将运行时实体与存证打包交付存储结构 `RuntimeStorePort`：
 
 ```mermaid
-sequenceDiagram
-    autonumber
-    participant Caller as Caller (外部调用方)
-    participant Runtime as AgentRuntime (运行时)
-    participant Store as Store (存储接口)
-    participant ModelPort as ModelPort (模型端口)
-    participant ToolRegistry as ToolRegistry (工具注册中心)
-
-    Note over Caller,Store: 1. 原子认领 (Task + Run + 租约)
-    Caller->>Runtime: claim()
-    Runtime->>Store: 原子事务: 锁 Task + 建 Run + 锁租约
-    Store-->>Runtime: Task & Run
-
-    Note over Runtime,ToolRegistry: 2. 执行循环与关键检查点
-    loop Run 循环
-        Runtime->>ModelPort: 发送 ModelCall
-        ModelPort-->>Runtime: 返回 tool_calls
-
-        alt 工具调用: 必须先写检查点再执行
-            Runtime->>Store: 写入模型消息 + checkpoint(TOOLS, pendingCalls)
-            Runtime->>ToolRegistry: 逐项派发工具 (匹配 ToolExecution 回执幂等重放)
-            ToolRegistry-->>Runtime: 回传执行结果
-            Runtime->>Store: 更新检查点已完成项
-        else 触发人机交互卡片 (挂起)
-            Runtime->>Store: 原子提交: checkpoint(WAITING_INPUT) + Task(WAITING_INPUT) + 释放租约
-            Runtime-->>Caller: 挂起退出
-        else 无工具调用且达成存证 (完成)
-            Runtime->>Store: 原子提交: Task(SUCCEEDED) + Run(SUCCEEDED) + 释放租约
-            Runtime-->>Caller: 完成退出
-        end
+flowchart TD
+    subgraph EXPORTS["对外导出函数契约"]
+        claim["claim"]
+        run["run"]
+        resume["resume"]
     end
+
+    subgraph CORE["核心执行引擎"]
+        AgentRuntime["AgentRuntime"]
+    end
+
+    subgraph PORTS["外部依赖端口契约"]
+        ModelPort["ModelPort"]
+        ToolRegistryPort["ToolRegistryPort"]
+        RuntimeStorePort["RuntimeStorePort"]
+    end
+
+    subgraph ENTITIES["领域实体与存证契约"]
+        Task["Task"]
+        Run["Run"]
+        Checkpoint["Checkpoint"]
+        ToolExecution["ToolExecution"]
+    end
+
+    AgentRuntime --> claim
+    AgentRuntime --> run
+    AgentRuntime --> resume
+
+    AgentRuntime --> ModelPort
+    AgentRuntime --> ToolRegistryPort
+    AgentRuntime --> RuntimeStorePort
+
+    ToolRegistryPort --> ToolExecution
+
+    Task --> RuntimeStorePort
+    Run --> RuntimeStorePort
+    Checkpoint --> RuntimeStorePort
+    ToolExecution --> RuntimeStorePort
 ```
+
+#### 契约职责与正向协作流转
+
+1. **导出操作（Operations）**：
+   * **`AgentRuntime`** 导出标准调用入口：
+     * **`claim`**：认领待办任务，创建执行轨迹并锁定租约，产出 `ClaimOutput`；
+     * **`run`**：驱动任务执行，协调模型推理与工具执行，持续演进检查点，达成业务目标时提交终态并产出 `RunOutput`；
+     * **`resume`**：依据最新检查点恢复执行现场并继续推进，产出 `ResumeOutput`。
+2. **端口与实体流转（Ports & Entities）**：
+   * **`ModelPort`**：承载大模型消息交互与工具决策；
+   * **`ToolRegistryPort`**：执行已注册工具能力，产出回执存证 **`ToolExecution`**；
+   * **`RuntimeStorePort`**：作为系统存储结构接口，接收并持久化运行态打包的实体与存证快照（**`Task`**、**`Run`**、**`Checkpoint`**、**`ToolExecution`**）。
 
 ---
 
@@ -242,7 +262,7 @@ Checkpoint 是长周期执行的断点续传底座，通过状态机指针 `phas
    * 接收到模型返回的 `tool_calls` 后，必须先将模型消息及 `pendingCalls` 写入 `checkpoint(TOOLS)`，再发起执行。
    * 工具执行前必须结合 `Task + callId` 校验 `ToolExecution` 回执，保证崩溃恢复时的幂等重放。
 4. **AC-RUNTIME-04 (等待状态一致性提交)**：
-   * 进入等待输入状态时，必须原子提交：`checkpoint(WAITING_INPUT)` + `Task(WAITING_INPUT)` + `Run(WAITING_INPUT)` + 释放租约。
+   * 进入等待输入状态时，必须在单事务内原子提交四项：`checkpoint(WAITING_INPUT)` + `Task(WAITING_INPUT)` + `Run(WAITING_INPUT)` + 释放租约（通过 `commitTask(taskId, runId, status, { checkpoint })` 同事务持久化）。
    * 必须先落库本地可恢复状态，再触发前端推送通知。
 5. **AC-RUNTIME-05 (用户响应由业务服务校验并置回 QUEUED)**：
    * 外部响应必须通过 Application 校验版本与确认字段，写入 Response 并将卡片更新为 ANSWERED。
@@ -252,7 +272,7 @@ Checkpoint 是长周期执行的断点续传底座，通过状态机指针 `phas
 7. **AC-RUNTIME-07 (代次并发写屏障)**：
    * `generation` 随任务领取、恢复或取消单调递增，作为写入时的乐观锁屏障，阻止失效代次写入；多代次关联由 `parentRunId` 追溯。
 8. **AC-RUNTIME-08 (租约超时与预算出口)**：
-   * 执行期间定期续租，整体 Run 执行上限 90 秒；
+   * 执行期间定期续租，单个 Run 硬性配额上限为 **5 次 ModelCall**、**8 次 ToolCall**，单次超时上限 **90 秒**；
    * 预算耗尽但未完成时，任务必须置回 `QUEUED` 进入下一轮重排，严禁标记为成功；业务成功必须校验真实存证。
 9. **AC-RUNTIME-09 (双层消息职责分离与存储边界)**：
    * **`ModelMessage` 专属于 Checkpoint 运行态**：作为 `checkpoint.messages` 数组元素，记录大模型消息历史与工具协议，参与大模型上下文构建与推进；系统无独立 ModelMessage 仓储；

@@ -10,6 +10,8 @@ export * from './agent/context.js';
 export * from './agent/runtime.js';
 export * from './automation/form.js';
 export * from './automation/interaction.js';
+export * from './infrastructure/store.js';
+export * from './infrastructure/model.js';
 export * from './system/events.js';
 export * from './system/messages.js';
 export * from './system/api.js';

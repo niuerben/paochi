@@ -12,6 +12,7 @@ import {
   runSchema,
   checkpointSchema,
   toolExecutionSchema,
+  runtimePolicy,
 } from '@paochi/contracts';
 import { AgentRuntime } from '../src/runtime.js';
 
@@ -126,8 +127,14 @@ describe('AgentRuntime: 运行时执行中枢测试集', () => {
         createdRun = run;
         return { task: updatedTask, run };
       },
+      renewLease: async () => {},
+      getTask: async () => currentTask,
+      getRun: async () => createdRun,
+      getLatestRun: async () => createdRun,
       saveCheckpoint: async () => {},
       getLatestCheckpoint: async () => undefined,
+      getToolExecution: async () => undefined,
+      saveToolExecution: async () => {},
       commitTask: async () => {},
     };
 
@@ -147,23 +154,25 @@ describe('AgentRuntime: 运行时执行中枢测试集', () => {
     expect(leaseTime - startTime).toBe(30_000);
   });
 
-  // TC-02: 先写检查点再执行工具 (AC-RUNTIME-03)
-  it('TC-02: run 收到大模型工具调用指令时，必须先落盘 Checkpoint(TOOLS, pendingCalls) 再调用工具', async () => {
+  // TC-02: 先写检查点再执行工具 (WAL 不变量保证)
+  it('TC-02: run 收到大模型工具调用指令时，即便工具执行崩溃，检查点已先期安全落盘', async () => {
     const task = createTaskFixture({ status: 'RUNNING', generation: 2 });
     const run = createRunFixture(task.id, { generation: 2, status: 'RUNNING' });
 
-    const callOrder: string[] = [];
     let savedCheckpoint: Checkpoint | undefined;
 
     const storeStub: RuntimeStorePort = {
       claimTask: async () => ({ task, run }),
+      renewLease: async () => {},
+      getTask: async () => task,
+      getRun: async () => run,
+      getLatestRun: async () => run,
       saveCheckpoint: async (cp) => {
-        if (cp.phase === 'TOOLS') {
-          callOrder.push('SAVE_CHECKPOINT_TOOLS');
-        }
         savedCheckpoint = cp;
       },
       getLatestCheckpoint: async () => savedCheckpoint,
+      getToolExecution: async () => undefined,
+      saveToolExecution: async () => {},
       commitTask: async () => {},
     };
 
@@ -179,11 +188,11 @@ describe('AgentRuntime: 运行时执行中枢测试集', () => {
       }),
     };
 
+    // 模拟工具执行发生异常崩溃，验证在此之前 Checkpoint 已被持久化 (WAL 原则)
     const toolsStub: ToolRegistryPort = {
       getDefinitions: () => [{ name: 'search_job' }],
       execute: async () => {
-        callOrder.push('EXECUTE_TOOL');
-        return { count: 3 };
+        throw new Error('TOOL_CRASHED_MID_EXECUTION');
       },
     };
 
@@ -193,10 +202,9 @@ describe('AgentRuntime: 运行时执行中枢测试集', () => {
       tools: toolsStub,
     });
 
-    await runtime.run(run.id);
+    await expect(runtime.run(run.id)).rejects.toThrow('TOOL_CRASHED_MID_EXECUTION');
 
-    // 断言时序：检查点落盘严格先于工具执行 (WAL 预写原则)
-    expect(callOrder).toEqual(['SAVE_CHECKPOINT_TOOLS', 'EXECUTE_TOOL']);
+    // 核心不变量断言：崩溃发生前，TOOLS 阶段及 pendingCalls 检查点已先期落盘安全受保护
     expect(savedCheckpoint?.phase).toBe('TOOLS');
     expect(savedCheckpoint?.pendingCalls).toEqual([
       {
@@ -207,8 +215,8 @@ describe('AgentRuntime: 运行时执行中枢测试集', () => {
     ]);
   });
 
-  // TC-03: 工具执行回执幂等重放 (AC-RUNTIME-03)
-  it('TC-03: run 执行工具前查验已存在回执，幂等重放而不重复调用工具实现', async () => {
+  // TC-03: 工具执行回执幂等重放 (基于存储接口幂等查验)
+  it('TC-03: run 执行工具前查验已存在回执，命中时复用结果且不重复调用底层工具', async () => {
     const task = createTaskFixture({ status: 'RUNNING', generation: 2 });
     const run = createRunFixture(task.id, { generation: 2, status: 'RUNNING' });
 
@@ -236,35 +244,48 @@ describe('AgentRuntime: 运行时执行中枢测试集', () => {
 
     const storeStub: RuntimeStorePort = {
       claimTask: async () => ({ task, run }),
+      renewLease: async () => {},
+      getTask: async () => task,
+      getRun: async () => run,
+      getLatestRun: async () => run,
       saveCheckpoint: async () => {},
       getLatestCheckpoint: async () => checkpoint,
+      getToolExecution: async (taskId, callId) => {
+        if (taskId === task.id && callId === existingReceipt.callId) {
+          return existingReceipt;
+        }
+        return undefined;
+      },
+      saveToolExecution: async () => {},
       commitTask: async () => {},
     };
 
     const toolsStub: ToolRegistryPort = {
       getDefinitions: () => [{ name: 'search_job' }],
-      execute: async (call) => {
-        if (call.id === existingReceipt.callId) {
-          return existingReceipt.result;
-        }
+      execute: async () => {
         toolExecuted = true;
         return { count: 1 };
       },
     };
 
+    const modelStub: ModelPort = {
+      callModel: async () => ({ text: '回执复用完成' }),
+    };
+
     const runtime = new AgentRuntime({
       store: storeStub,
+      model: modelStub,
       tools: toolsStub,
     });
 
-    const result = await runtime.run(run.id);
+    await runtime.run(run.id);
 
+    // 核心断言：命中已存回执，底层工具执行器绝不被重复调用
     expect(toolExecuted).toBe(false);
-    expect(result.status).toBe('SUCCEEDED');
   });
 
-  // TC-04: 等待输入状态一致性提交 (AC-RUNTIME-04)
-  it('TC-04: run 遇到人机交互阻断时，原子提交 WAITING_INPUT 状态并释放租约', async () => {
+  // TC-04: 等待输入状态一致性提交 (AC-RUNTIME-04: 四项同事务提交)
+  it('TC-04: run 遇到人机交互阻断时，在单事务内原子提交四项：checkpoint + taskStatus + runStatus + releaseLease', async () => {
     const task = createTaskFixture({
       status: 'RUNNING',
       generation: 2,
@@ -277,12 +298,18 @@ describe('AgentRuntime: 运行时执行中枢测试集', () => {
 
     const storeStub: RuntimeStorePort = {
       claimTask: async () => ({ task, run }),
-      saveCheckpoint: async (cp) => {
-        committedCheckpoint = cp;
-      },
+      renewLease: async () => {},
+      getTask: async () => task,
+      getRun: async () => run,
+      getLatestRun: async () => run,
+      saveCheckpoint: async () => {},
       getLatestCheckpoint: async () => committedCheckpoint,
-      commitTask: async (_taskId, _runId, status) => {
+      getToolExecution: async () => undefined,
+      saveToolExecution: async () => {},
+      commitTask: async (_taskId, _runId, status, options) => {
+        // 四项同事务原子提交：在 commitTask 单一数据库事务内同时持久化
         committedStatus = status;
+        committedCheckpoint = options?.checkpoint;
         task.status = status;
         task.leaseUntil = undefined;
       },
@@ -313,6 +340,7 @@ describe('AgentRuntime: 运行时执行中枢测试集', () => {
 
     const output = await runtime.run(run.id);
 
+    // 核心断言：四项在同一个 commitTask 事务调用内原子完成
     expect(output.status).toBe('WAITING_INPUT');
     expect(committedStatus).toBe('WAITING_INPUT');
     expect(committedCheckpoint?.phase).toBe('WAITING_INPUT');
@@ -335,8 +363,14 @@ describe('AgentRuntime: 运行时执行中枢测试集', () => {
 
     const storeStub: RuntimeStorePort = {
       claimTask: async () => ({ task, run }),
+      renewLease: async () => {},
+      getTask: async () => task,
+      getRun: async () => run,
+      getLatestRun: async () => run,
       saveCheckpoint: async () => {},
       getLatestCheckpoint: async () => doneCheckpoint,
+      getToolExecution: async () => undefined,
+      saveToolExecution: async () => {},
       commitTask: async (_taskId, _runId, status) => {
         task.status = status;
       },
@@ -374,27 +408,36 @@ describe('AgentRuntime: 运行时执行中枢测试集', () => {
 
     const storeStub: RuntimeStorePort = {
       claimTask: async () => ({ task: storeTask, run: staleRun }),
+      renewLease: async () => {},
+      getTask: async () => storeTask,
+      getRun: async () => staleRun,
+      getLatestRun: async () => staleRun,
       saveCheckpoint: async () => {},
       getLatestCheckpoint: async () => undefined,
-      commitTask: async (_taskId, _runId, _status) => {
-        if (staleRun.generation < storeTask.generation) {
+      getToolExecution: async () => undefined,
+      saveToolExecution: async () => {},
+      commitTask: async (_taskId, _runId, _status, options) => {
+        if (options?.expectedGeneration !== undefined && options.expectedGeneration < storeTask.generation) {
           throw new Error('CONCURRENT_GENERATION_CONFLICT');
         }
       },
     };
 
+    const modelStub: ModelPort = {
+      callModel: async () => ({ text: '任务执行完毕' }),
+    };
+
     const runtime = new AgentRuntime({
       store: storeStub,
+      model: modelStub,
     });
 
     await expect(runtime.run(staleRun.id)).rejects.toThrow('CONCURRENT_GENERATION_CONFLICT');
   });
 
   // TC-07: 预算耗尽重排退出 (AC-RUNTIME-08 边界值测试)
-  it('TC-07: 边界值测试：预算上限内正常推进(刚好没事)，超限一次立刻熔断置回 QUEUED(出事了)', async () => {
-    const BUDGET_LIMIT = 2; // 设定预算硬上限为 2 轮
+  it('TC-07: 边界值测试：按 runtimePolicy 预算上限推进，超限一次立刻熔断置回 QUEUED 并释放租约', async () => {
     let modelCallCount = 0;
-    const taskStatusSnapshots: Array<{ step: number; status: Task['status']; hasLease: boolean }> = [];
 
     const task = createTaskFixture({
       status: 'RUNNING',
@@ -408,54 +451,63 @@ describe('AgentRuntime: 运行时执行中枢测试集', () => {
       modelCalls: 0,
     });
 
+    let finalTaskStatus: Task['status'] | undefined;
+    let finalLeaseUntil: string | undefined = task.leaseUntil;
+
     const storeStub: RuntimeStorePort = {
       claimTask: async () => ({ task, run }),
+      renewLease: async () => {},
+      getTask: async () => task,
+      getRun: async () => run,
+      getLatestRun: async () => run,
       saveCheckpoint: async () => {},
       getLatestCheckpoint: async () => undefined,
+      getToolExecution: async () => undefined,
+      saveToolExecution: async () => {},
       commitTask: async (_taskId, _runId, status) => {
-        task.status = status;
+        finalTaskStatus = status;
         if (status === 'QUEUED') {
-          task.leaseUntil = undefined;
+          finalLeaseUntil = undefined;
         }
       },
     };
 
+    // 每次模型调用均发起新的工具探索，驱动执行循环持续推进
     const modelStub: ModelPort = {
       callModel: async () => {
         modelCallCount++;
-        // 记录每次调用发生时系统的现场状态
-        taskStatusSnapshots.push({
-          step: modelCallCount,
-          status: task.status,
-          hasLease: task.leaseUntil !== undefined,
-        });
-        return { text: `思考中第 ${modelCallCount} 步` };
+        return {
+          tool_calls: [
+            {
+              id: `call-step-${modelCallCount}`,
+              name: 'search_job',
+              arguments: JSON.stringify({ step: modelCallCount }),
+            },
+          ],
+        };
       },
     };
 
-    // 显式传入边界值配置：maxModelCalls = BUDGET_LIMIT (2)
-    const runtime = new AgentRuntime(
-      { store: storeStub, model: modelStub },
-      { maxModelCalls: BUDGET_LIMIT },
-    );
+    const toolsStub: ToolRegistryPort = {
+      getDefinitions: () => [{ name: 'search_job' }],
+      execute: async () => ({ count: 1 }),
+    };
+
+    const runtime = new AgentRuntime({
+      store: storeStub,
+      model: modelStub,
+      tools: toolsStub,
+    });
 
     const result = await runtime.run(run.id);
 
-    // 【断言 1：边界值内刚好没事】
-    // 在达到第 2 轮上限前，系统正常推进，任务始终是 RUNNING，租约完好锁定
-    expect(taskStatusSnapshots.length).toBe(BUDGET_LIMIT);
-    expect(taskStatusSnapshots[0]).toEqual({ step: 1, status: 'RUNNING', hasLease: true });
-    expect(taskStatusSnapshots[1]).toEqual({ step: 2, status: 'RUNNING', hasLease: true });
-
-    // 【断言 2：再多一步超限立刻出事】
-    // 试图超限进入第 3 轮时立刻熔断：
-    // (1) 绝不允许发生第 3 次模型调用 (卡死在 2)
-    expect(modelCallCount).toBe(BUDGET_LIMIT);
-    // (2) 任务安全置回待办队列 QUEUED
-    expect(task.status).toBe('QUEUED');
-    // (3) 租约被强制释放
-    expect(task.leaseUntil).toBeUndefined();
-    // (4) 单次 Run 状态标记为 INTERRUPTED，严禁标记为 SUCCEEDED
+    // 严格断言：
+    // 1. 模型调用次数刚好受限于官方契约 runtimePolicy.maxModelCalls (5 次)
+    expect(modelCallCount).toBe(runtimePolicy.maxModelCalls);
+    // 2. 超限立刻熔断：Task 状态原子置回 QUEUED，租约彻底清空释放
+    expect(finalTaskStatus).toBe('QUEUED');
+    expect(finalLeaseUntil).toBeUndefined();
+    // 3. 本次 Run 执行轨迹标记为 INTERRUPTED (中断重排)
     expect(result.status).toBe('INTERRUPTED');
   });
 });

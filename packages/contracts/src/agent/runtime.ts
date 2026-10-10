@@ -1,5 +1,11 @@
 import { z } from 'zod';
 import { base, date, id, subject, workflow } from '../foundations/common.js';
+import type { RuntimeStorePort } from '../infrastructure/store.js';
+import type { ModelPort } from '../infrastructure/model.js';
+import type { ToolRegistryPort } from './tool.js';
+export type { RuntimeStorePort } from '../infrastructure/store.js';
+export type { ModelPort } from '../infrastructure/model.js';
+export type { ToolRegistryPort } from './tool.js';
 
 /**
  * 1. 运行时长任务实体契约 (Task)
@@ -143,37 +149,20 @@ export type ResumeOutput = z.infer<typeof resumeOutputSchema>;
 
 /**
  * 8. Runtime 外部依赖抽象端口契约 (Ports)
+ * 注：RuntimeStorePort 已移至 ../infrastructure/store.js
+ *     ModelPort 已移至 ../infrastructure/model.js
+ *     ToolRegistryPort 已移至 ./tool.js
  */
-export interface RuntimeStorePort {
-  claimTask(taskId: string, leaseDurationMs: number): Promise<{ task: Task; run: Run }>;
-  saveCheckpoint(checkpoint: Checkpoint): Promise<void>;
-  getLatestCheckpoint(taskId: string): Promise<Checkpoint | undefined>;
-  commitTask(taskId: string, runId: string, status: Task['status']): Promise<void>;
-}
-
-export interface ModelPort {
-  callModel(params: {
-    messages: unknown[];
-    tools?: unknown[];
-  }): Promise<{
-    text?: string;
-    tool_calls?: Array<{ id: string; name: string; arguments: string }>;
-  }>;
-}
-
-export interface ToolRegistryPort {
-  getDefinitions(workflow: string): unknown[];
-  execute(call: { id: string; name: string; input: unknown }, task: Task): Promise<unknown>;
-}
 
 /**
- * 9. Runtime 构造依赖注入契约
+ * 9. AgentRuntime 依赖注入契约
  */
-export interface AgentRuntimeDeps {
+export interface AgentRuntime {
   store: RuntimeStorePort;
   model?: ModelPort;
   tools?: ToolRegistryPort;
 }
+
 
 /**
  * 10. AgentRuntime 对外标准函数签名契约 (严守零别名政策)

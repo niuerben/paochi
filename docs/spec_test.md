@@ -39,12 +39,12 @@
 | 用例编号 | 测试名称 | 被测规则与断言目标 | 契约对齐依据 |
 | :--- | :--- | :--- | :--- |
 | **TC-01** | 原子认领与创建 Run | `claim` 必须在单事务内原子认领 `QUEUED` 任务，生成关联 `Run`，任务与 Run 的 `generation` 单调递增且一致，锁定 30 秒租约。 | AC-RUNTIME-01<br>`taskSchema`, `runSchema` |
-| **TC-02** | 先写检查点再执行工具 | `run` 收到大模型工具调用指令时，必须先将 `phase: 'TOOLS'` 及 `pendingCalls` 落盘 Checkpoint，严格在真实工具执行之前（WAL 预写原则）。 | AC-RUNTIME-03<br>`checkpointSchema.pendingCalls` |
-| **TC-03** | 工具执行回执幂等重放 | `run` 执行工具前查验已存在回执（`ToolExecution`），命中时直接复用结果，杜绝重复调用底层工具，保障故障恢复幂等性。 | AC-RUNTIME-03<br>`toolExecutionSchema` |
-| **TC-04** | 等待输入状态一致性提交 | 遇到人机交互阻断卡片时，原子提交 `checkpoint(WAITING_INPUT)` + `Task/Run(WAITING_INPUT)` 并释放租约（`leaseUntil` 置空）。 | AC-RUNTIME-04<br>`checkpointSchema.phase` |
+| **TC-02** | 先写检查点再执行工具 | `run` 收到大模型工具调用指令时，必须先将 `phase: 'TOOLS'` 及 `pendingCalls` 落盘 Checkpoint，即便工具崩溃也能保持恢复现场完整。 | AC-RUNTIME-03<br>`checkpointSchema.pendingCalls` |
+| **TC-03** | 工具执行回执幂等重放 | `run` 执行工具前通过存储接口查验已存在回执（`ToolExecution`），命中时直接复用结果且绝不重复调用底层工具实现。 | AC-RUNTIME-03<br>`toolExecutionSchema` |
+| **TC-04** | 等待输入状态一致性提交 | 遇到人机交互阻断卡片时，在单事务内原子提交四项：`checkpoint(WAITING_INPUT)` + `Task/Run(WAITING_INPUT)` + 释放租约（`leaseUntil` 置空，通过 `commitTask` 同事务提交）。 | AC-RUNTIME-04<br>`checkpointSchema.phase` |
 | **TC-05** | 按 Checkpoint 阶段精准恢复 | `resume` 恢复执行时按 Phase 精准分流；若检查点已到达 `DONE` 终态，仅校验结果，**绝不重复调用大模型**。 | AC-RUNTIME-06<br>`checkpointSchema.phase` |
 | **TC-06** | 代次并发写屏障 | `run` 遭遇代次冲突（当前 Run 的 generation 滞后于数据库任务最新 generation）时，触发写屏障阻断执行，防止过期写入。 | AC-RUNTIME-07<br>`taskSchema.generation` |
-| **TC-07** | 预算边界与熔断重排 | 边界值测试（设上限为 2 轮）：<br>1. **断言 1（刚好没事）**：第 1、2 轮内正常推进，任务维持 `RUNNING` 且持有租约；<br>2. **断言 2（超限一次立刻出事）**：欲进入第 3 轮时立刻熔断，调用次数卡死在 2，任务置回 `QUEUED` 并释放租约，Run 状态置为 `INTERRUPTED`。 | AC-RUNTIME-08<br>`taskSchema.status` |
+| **TC-07** | 预算边界与熔断重排 | 边界值测试：按 `runtimePolicy` 预算硬上限（5 次模型调用、8 次工具调用）推进，超限一次立刻熔断置回 `QUEUED` 并释放租约，Run 状态置为 `INTERRUPTED`。 | AC-RUNTIME-08<br>`taskSchema.status` |
 
 ---
 
