@@ -1,18 +1,17 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { NetworkInterceptionInput } from '@paochi/contracts';
-import { PlaywrightBrowserDriver } from '../../src/browser.js';
+import { JobSearchPort } from '../../src/browser.js';
 
-describe('PlaywrightBrowserDriver: OPPO 真实招聘页网络窃听实弹冒烟测试', () => {
-  let driver: PlaywrightBrowserDriver;
+describe('JobSearchPort: OPPO 真实招聘页网络窃听实弹冒烟测试', () => {
+  let driver: JobSearchPort;
 
   beforeAll(() => {
-    // 实例化被测外设模块，模块自主管理浏览器生命周期
-    driver = new PlaywrightBrowserDriver();
+    // 实例化被测外设模块，模块名称严格与接口同名
+    driver = new JobSearchPort();
   });
 
   afterAll(async () => {
-    // 测试结束后安全关闭浏览器进程
-    await driver.close();
+    // 资源关闭完全由函数内部生命周期自理
   });
 
   it('SMOKE-OPPO-01: 能自主拉起真实 Chromium 并成功窃听 OPPO 真实寻梦实习岗位接口', async () => {

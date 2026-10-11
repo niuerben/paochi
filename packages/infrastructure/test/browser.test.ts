@@ -1,10 +1,11 @@
 import { createServer, type Server } from 'node:http';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { chromium } from 'playwright-core';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import type { NetworkInterceptionInput } from '@paochi/contracts';
-import { PlaywrightBrowserDriver } from '../src/browser.js';
+import { JobSearchPort } from '../src/browser.js';
 
-describe('PlaywrightBrowserDriver: 浏览器网络请求窃听与接管测试集 (四大守门人)', () => {
-  let driver: PlaywrightBrowserDriver;
+describe('JobSearchPort: 浏览器网络请求窃听与接管测试集 (四大守门人)', () => {
+  let driver: JobSearchPort;
   let server: Server;
   let serverPort: number;
   let baseUrl: string;
@@ -143,13 +144,12 @@ describe('PlaywrightBrowserDriver: 浏览器网络请求窃听与接管测试集
       });
     });
 
-    // 实例化被测驱动模块
-    driver = new PlaywrightBrowserDriver();
+    // 实例化被测模块：类名严格与接口保持同名 JobSearchPort
+    driver = new JobSearchPort();
   });
 
   afterAll(async () => {
-    // 验证无论测试结果如何，浏览器驱动均具备资源清理机制
-    await driver.close();
+    // 浏览器资源的关闭完全由模块函数内部保证，外部测试仅需关闭本地 HTTP 靶场服务
     await new Promise<void>((resolve) => server.close(() => resolve()));
   });
 
@@ -270,4 +270,69 @@ describe('PlaywrightBrowserDriver: 浏览器网络请求窃听与接管测试集
     expect(res1.status).toBe('SUCCESS');
     expect(res2.status).toBe('SUCCESS');
   }, 25000);
+
+  it('TC-INTERCEPT-06 (生命周期自闭环守门人): 无论调用成功还是超时，底层浏览器或上下文资源必须在内部被可靠释放', async () => {
+    // 监听 chromium.launch 与 chromium.launchPersistentContext 返回的资源关闭动作
+    // 无论源码使用 Browser 还是 PersistentContext，均必须在方法执行结束或熔断时自闭环释放
+    const originalLaunch = chromium.launch.bind(chromium);
+    const originalLaunchPersistentContext = chromium.launchPersistentContext.bind(chromium);
+    let capturedCloseCallCount = 0;
+
+    const launchSpy = vi.spyOn(chromium, 'launch').mockImplementation(async (options) => {
+      const browser = await originalLaunch(options);
+      const originalBrowserClose = browser.close.bind(browser);
+      vi.spyOn(browser, 'close').mockImplementation(async () => {
+        capturedCloseCallCount += 1;
+        return originalBrowserClose();
+      });
+      return browser;
+    });
+
+    const persistentSpy = vi.spyOn(chromium, 'launchPersistentContext').mockImplementation(async (userDataDir, options) => {
+      const context = await originalLaunchPersistentContext(userDataDir, options);
+      const originalContextClose = context.close.bind(context);
+      vi.spyOn(context, 'close').mockImplementation(async () => {
+        capturedCloseCallCount += 1;
+        return originalContextClose();
+      });
+      return context;
+    });
+
+    try {
+      // 1. 验证常规调用完成后的资源释放
+      const normalInput: NetworkInterceptionInput = {
+        targetUrl: `${baseUrl}/spa-standard`,
+        urlPattern: 'api/jobs/list',
+        method: 'GET',
+        timeoutMs: 10000,
+        postExtractAction: 'WAIT_ONLY',
+        headless: true,
+        channel: 'chrome',
+      };
+      const res = await driver.interceptNetworkJobs(normalInput);
+      expect(res.status).toBe('SUCCESS');
+      expect(capturedCloseCallCount, '正常执行结束后必须在内部调用 close() 释放浏览器资源').toBeGreaterThanOrEqual(1);
+
+      // 2. 验证异常/超时熔断分支的资源释放
+      const prevCloseCount = capturedCloseCallCount;
+      const timeoutInput: NetworkInterceptionInput = {
+        targetUrl: `${baseUrl}/spa-standard`,
+        urlPattern: 'api/ghost-endpoint',
+        method: 'GET',
+        timeoutMs: 1200,
+        postExtractAction: 'WAIT_ONLY',
+        headless: true,
+        channel: 'chrome',
+      };
+      const timeoutRes = await driver.interceptNetworkJobs(timeoutInput);
+      expect(timeoutRes.status).toBe('TIMED_OUT');
+      expect(
+        capturedCloseCallCount,
+        '超时熔断后亦必须在 finally 中主动调用 close() 释放资源'
+      ).toBeGreaterThan(prevCloseCount);
+    } finally {
+      launchSpy.mockRestore();
+      persistentSpy.mockRestore();
+    }
+  }, 30000);
 });

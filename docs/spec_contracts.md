@@ -49,3 +49,6 @@ packages/contracts/src/
 2. **统一出口**：外部模块统一通过 `import { ... } from '@paochi/contracts'` 引用，严禁跨模块深层相对路径。
 3. **入参设防**：所有文本字段强制 `.trim()` 并设长度上下限；外部 URL 强制校验 HTTPS。
 4. **幂等与版本**：写操作命令统一包含 `operationId`，更新命令统一包含 `expectedVersion`。
+5. **同名实现与内聚生命周期（Class-Interface Name Parity & Encapsulated Lifecycle）**：
+   * 所有实现层导出的类名**必须与契约声明的接口名一字不差完全一致**（如 `JobSearchPort` 实现类的导出名即为 `JobSearchPort`，`AgentRuntime` 实现类的导出名即为 `AgentRuntime`），严禁私造 `PlaywrightBrowserDriver`、`AgentRuntimeImpl` 等别名；
+   * 外部端口接口不扩展非必需的生命周期控制方法（如不追加外部 `close()`），资源申请、复用与释放关闭逻辑统一由模块内部闭环管理。

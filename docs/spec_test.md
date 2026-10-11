@@ -48,16 +48,40 @@
 
 ---
 
-## 3. 测试运行与检验标准
+## 3. 基础设施模块测试套件矩阵 (Infrastructure Test Suite Matrix)
 
-运行 Agent 模块测试命令：
-```bash
-# 运行上下文构建测试集
-npx vitest run packages/agent/test/context.test.ts
+### 3.1 浏览器网络请求窃听与接管测试集 (`packages/infrastructure/test/browser.test.ts`)
 
-# 运行运行时执行中枢测试集
-npx vitest run packages/agent/test/runtime.test.ts
-```
+本套件严格对齐 `docs/spec_infrastructure.md` 中的 **AC-INFRA-03 与 AC-INFRA-04** 验收准则，测试入口类必须与接口同名唯一命名为 **`JobSearchPort`**（实现契约 `JobSearchPort`，严禁私造别名），基于本地受控 HTTP 靶场服务进行零外部网络依赖的确定性断言：
 
-* **准入指标**：全部测试用例必须 100% 亮绿通过；
-* **测试耗时**：纯内存契约断言，单套件执行耗时要求在 100ms 以内（不依赖真实数据库与外部网络）。
+| 用例编号 | 测试名称 | 被测规则与断言目标 | 契约对齐依据 |
+| :--- | :--- | :--- | :--- |
+| **TC-INTERCEPT-01** | 顺风局·神偷探囊 | 页面导航加载 SPA 过程中，驱动自主启动浏览器并在网络层精准截获目标 API 响应（`/api/jobs/list`），断言 HTTP 200 与完整 JSON 岗位载荷。 | AC-INFRA-03<br>`networkInterceptionInputSchema` |
+| **TC-INTERCEPT-02** | 翻山局·滑到底线 | 针对懒加载页面，当 `postExtractAction: 'SCROLL_DOWN'` 时，驱动自主执行向下滚动，激发出第二页接口（`/api/jobs/page2`）并成功截获。 | AC-INFRA-03<br>`postExtractAction` |
+| **TC-INTERCEPT-03** | 逆风局·泥泞报警 | 遭遇 403 重定向、验证码挑战或扫码阻碍时，驱动不得崩溃或抛出未捕获异常，必须精准返回 `status: 'NEED_TAKEOVER'` 与 `QR_LOGIN_REQUIRED`。 | AC-INFRA-04<br>`networkInterceptionOutputSchema` |
+| **TC-INTERCEPT-04** | 耐力局·超时熔断 | 目标接口未触发时，在指定 `timeoutMs` 内安全熔断，返回 `status: 'TIMED_OUT'`，且不挂起后台进程。 | AC-INFRA-03<br>`networkInterceptionOutputSchema` |
+| **TC-INTERCEPT-05** | 会话隔离守门人 | 连续多次调用时，各 Page 生命周期独立，旧监听器不得串扰，验证零监听器残留与会话隔离。 | AC-INFRA-03<br>`JobSearchPort` |
+| **TC-INTERCEPT-06** | 资源释放自闭环 | 无论调用是正常命中还是超时熔断，底层拉起的浏览器与上下文实例必须在内部 `finally` 中被可靠 `close()` 释放，测试通过 Spy 严格核验调用计数。 | AC-INFRA-03<br>Encapsulated Lifecycle |
+
+### 3.2 真实招聘源实弹冒烟测试集 (`packages/infrastructure/test/smoke/oppo-live.smoke.test.ts`)
+
+独立于日常 CI/单测执行，专门用于验证真实外部互联网环境下的全链路打通：
+
+| 用例编号 | 测试名称 | 被测规则与断言目标 | 执行方式 |
+| :--- | :--- | :--- | :--- |
+| **SMOKE-OPPO-01** | OPPO 真实寻梦实习窃听 | 自主拉起真实 Chromium，直奔真实 OPPO 校招页截获真实 `openapi/position/pageNew`，断言 `records.length > 0` 并核验首条岗位真实字段。 | 独立运行：<br>`pnpm test:smoke` |
+
+---
+
+## 4. 测试工程实施规范 (Testing Implementation Rules)
+
+1. **同名实例化原则（Class-Interface Name Parity）**：
+   * 测试中实例化的被测类必须与契约声明的接口名**完全一致**（如 `driver = new JobSearchPort()`），严禁测试私有命名类。
+2. **闭环生命周期（Encapsulated Lifecycle）**：
+   * 浏览器等系统级重资源的申请、复用与释放**统一由被测模块内部方法闭环管理**，测试用例 `afterAll` 或外部逻辑严禁调用外部 `close()`。
+3. **职责分离与红绿工作流（TDD Separation of Concerns）**：
+   * **架构师职责**：仅负责契约设计与编写严格断言测试，**严禁编写源码实现**；
+   * **实现者（Codex）职责**：基于已编写的红灯测试，实现源码使其 100% 变绿通过，测试用例未通过前严禁修改测试断言。
+4. **单测与冒烟分层隔离**：
+   * 日常单测（`pnpm test`）自动排除 `**/*.smoke.test.ts`，保证离线与日常执行耗时极低；
+   * 冒烟测试统一通过 `pnpm test:smoke` 显式触发。
