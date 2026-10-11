@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { cardSchema, respondInput } from '../src/automation/interaction.js';
+import { cardSchema, respondInput } from '../src/infrastructure/automation/interaction.js';
 import { known } from '../src/foundations/common.js';
 import { z } from 'zod';
 import { toolSpecs } from '../src/agent/tools.js';

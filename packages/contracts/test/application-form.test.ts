@@ -3,7 +3,7 @@ import {
   applicationFormSnapshotSchema, applicationFillResultSchema, applicationReviewSchema,
   submissionAuthorizationSchema, submissionGateSchema, applicationSubmissionResultSchema,
   browserApplicationPolicy,
-} from '../src/automation/form.js';
+} from '../src/infrastructure/automation/form.js';
 import {
   browserApplicationToolSpecs, browserApplicationToolResultSchema, browserApplicationToolPolicy,
 } from '../src/agent/tools.js';

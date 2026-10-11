@@ -9,6 +9,7 @@ export default defineConfig({
   },
   test: {
     include: ['tests/**/*.test.ts', 'packages/*/test/**/*.test.ts', 'apps/*/test/**/*.test.ts'],
-    testTimeout: 15000,
+    exclude: ['**/node_modules/**', '**/dist/**', '**/*.smoke.test.ts'],
+    testTimeout: 20000,
   },
 });

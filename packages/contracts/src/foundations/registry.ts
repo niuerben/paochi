@@ -3,7 +3,7 @@ import * as career from '../career/index.js';
 import * as agent from '../agent/index.js';
 import * as events from '../system/events.js';
 import { messageSchema } from '../system/messages.js';
-import { cardSchema, responseSchema } from '../automation/interaction.js';
+import { cardSchema, responseSchema } from '../infrastructure/automation/interaction.js';
 
 export const schemas = {
   profile: career.profileSchema,

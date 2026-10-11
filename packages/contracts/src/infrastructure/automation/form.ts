@@ -1,7 +1,7 @@
 import { z } from 'zod';
-import { id, date } from '../foundations/common.js';
-import { applicationUrlSchema } from '../career/sources.js';
-import { formFieldDefinitionSchema, formAnswerTextSchema, resumeExportOutput } from '../career/materials.js';
+import { id, date } from '../../foundations/common.js';
+import { applicationUrlSchema } from '../../career/sources.js';
+import { formFieldDefinitionSchema, formAnswerTextSchema, resumeExportOutput } from '../../career/materials.js';
 
 const text = z.string().trim().min(1).max(3000);
 const version = z.number().int().positive();

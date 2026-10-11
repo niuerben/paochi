@@ -144,18 +144,8 @@ export const evidencePolicy = {
   missingFacts: 'LIST_IN_MISSING',
 } as const;
 
-export const runtimePolicy = {
-  /** 默认租约时长 (毫秒) */
-  defaultLeaseMs: 30_000,
-  /** 单次 Run 总时间预算上限 (毫秒) */
-  maxRunDurationMs: 90_000,
-  /** 单次 Run 大模型调用轮次上限 */
-  maxModelCalls: 5,
-  /** 单次 Run 工具调用次数上限 */
-  maxToolCalls: 8,
-  /** 续租心跳间隔 (毫秒) */
-  heartbeatIntervalMs: 10_000,
-} as const;
+export { runtimePolicy } from '../agent/runtime.js';
+
 
 export const recoveryPolicy = {
   blockingCard: 'CURRENT_TASK_OPEN_VALID_CARD',

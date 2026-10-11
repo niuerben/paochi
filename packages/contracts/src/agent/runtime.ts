@@ -2,10 +2,10 @@ import { z } from 'zod';
 import { base, date, id, subject, workflow } from '../foundations/common.js';
 import type { RuntimeStorePort } from '../infrastructure/store.js';
 import type { ModelPort } from '../infrastructure/model.js';
-import type { ToolRegistryPort } from './tool.js';
+import type { ToolRegistryPort } from './tools.js';
 export type { RuntimeStorePort } from '../infrastructure/store.js';
 export type { ModelPort } from '../infrastructure/model.js';
-export type { ToolRegistryPort } from './tool.js';
+export type { ToolRegistryPort } from './tools.js';
 
 /**
  * 1. 运行时长任务实体契约 (Task)
@@ -151,7 +151,7 @@ export type ResumeOutput = z.infer<typeof resumeOutputSchema>;
  * 8. Runtime 外部依赖抽象端口契约 (Ports)
  * 注：RuntimeStorePort 已移至 ../infrastructure/store.js
  *     ModelPort 已移至 ../infrastructure/model.js
- *     ToolRegistryPort 已移至 ./tool.js
+ *     ToolRegistryPort 已移至 ./tools.js
  */
 
 /**
@@ -163,10 +163,26 @@ export interface AgentRuntime {
   tools?: ToolRegistryPort;
 }
 
-
 /**
  * 10. AgentRuntime 对外标准函数签名契约 (严守零别名政策)
  */
 export type claim = (taskId: string) => Promise<ClaimOutput>;
 export type run = (runId: string) => Promise<RunOutput>;
 export type resume = (taskId: string) => Promise<ResumeOutput>;
+
+/**
+ * 11. 运行时资源配额与租约控制策略 (runtimePolicy)
+ */
+export const runtimePolicy = {
+  /** 默认租约时长 (毫秒) */
+  defaultLeaseMs: 30_000,
+  /** 单次 Run 总时间预算上限 (毫秒) */
+  maxRunDurationMs: 90_000,
+  /** 单次 Run 大模型调用轮次上限 */
+  maxModelCalls: 5,
+  /** 单次 Run 工具调用次数上限 */
+  maxToolCalls: 8,
+  /** 续租心跳间隔 (毫秒) */
+  heartbeatIntervalMs: 10_000,
+} as const;
+

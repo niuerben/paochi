@@ -13,7 +13,7 @@ import { materialToolSpecs } from '../src/agent/tools.js';
 import { materialApiContracts } from '../src/system/api.js';
 import { toolSpecs } from '../src/agent/tools.js';
 import { apiOutputs } from '../src/system/api.js';
-import { artifactSchema } from '../src/domain.js';
+import { artifactSchema } from '../src/career/index.js';
 
 const metadata = () => ({
   id: crypto.randomUUID(),

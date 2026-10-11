@@ -1,6 +1,6 @@
 import { z } from 'zod';
-import { base, date, id, subject, scope } from '../foundations/common.js';
-import { cardOptionPolicy, confirmationIntents } from '../foundations/policies.js';
+import { base, date, id, subject, scope } from '../../foundations/common.js';
+import { cardOptionPolicy, confirmationIntents } from '../../foundations/policies.js';
 export const intentSchema = z.enum([
   'prepare',
   'later',
@@ -122,7 +122,7 @@ export const interactionSubmissionSchema = z
 
 
 
-import { materialVersionSchema, submissionAuthorizationSchema } from '../automation/form.js';
+import { materialVersionSchema, submissionAuthorizationSchema } from './form.js';
 
 /** Isolated v2 definitions; do not add the intent to live v1 intent/output registries. */
 export const submissionIntentSchema = z.literal('authorize_submission');

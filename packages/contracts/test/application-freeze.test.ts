@@ -4,13 +4,13 @@ import {
   observedApplicationReviewSchema, browserFieldResultSchema, submissionRevalidationSchema,
   submissionAttemptRequestSchema, submissionAttemptDisposition,
   applicationContractBaseline,
-} from '../src/automation/form.js';
+} from '../src/infrastructure/automation/form.js';
 import {
   submissionReviewCardSchema, submissionAuthorizationInteractionSchema, submissionInteractionOutputs,
-} from '../src/automation/interaction.js';
+} from '../src/infrastructure/automation/interaction.js';
 import { browserApplicationToolSpecs } from '../src/agent/tools.js';
 import { toolSpecs } from '../src/agent/tools.js';
-import { intentSchema, newCardSchema } from '../src/automation/interaction.js';
+import { intentSchema, newCardSchema } from '../src/infrastructure/automation/interaction.js';
 import { interactionOutputs } from '../src/system/api.js';
 
 const id = () => crypto.randomUUID();

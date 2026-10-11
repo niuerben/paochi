@@ -256,13 +256,13 @@ import { formFieldsProposalSchema } from '../career/materials.js';
 import {
   observedApplicationReviewSchema,
   applicationSubmissionResultSchema,
-} from '../automation/form.js';
-import { submissionReviewCardSchema } from '../automation/interaction.js';
+} from '../infrastructure/automation/form.js';
+import { submissionReviewCardSchema } from '../infrastructure/automation/interaction.js';
 
 
-import { submissionAuthorizationSchema } from '../automation/form.js';
-import { applicationRevalidationReceiptSchema } from '../automation/form.js';
-import { manualSubmissionSchema } from '../automation/form.js';
+import { submissionAuthorizationSchema } from '../infrastructure/automation/form.js';
+import { applicationRevalidationReceiptSchema } from '../infrastructure/automation/form.js';
+import { manualSubmissionSchema } from '../infrastructure/automation/form.js';
 
 export const applicationV2StateSchema = z.object({
   activation: z.literal('ACTIVE'),

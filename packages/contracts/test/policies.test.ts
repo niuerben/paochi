@@ -8,7 +8,7 @@ import {
   pairCodeOutput,
   deliveryAcknowledgeInput,
 } from '../src/system/api.js';
-import { evidenceSchema } from '../src/domain.js';
+import { evidenceSchema } from '../src/career/index.js';
 import { deliverySchema } from '../src/system/events.js';
 import { toolSpecs } from '../src/agent/tools.js';
 import {

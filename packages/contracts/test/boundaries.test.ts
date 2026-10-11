@@ -5,7 +5,7 @@ import {
   intentSchema,
   interactionSubmissionSchema,
   newCardSchema,
-} from '../src/automation/interaction.js';
+} from '../src/infrastructure/automation/interaction.js';
 import {
   apiOutputs,
   interactionOutputs,
@@ -24,7 +24,7 @@ import {
   sourceJobOutput,
   sourceReadOutput,
 } from '../src/career/sources.js';
-import { jobSchema } from '../src/domain.js';
+import { jobSchema } from '../src/career/index.js';
 
 const at = '2026-10-06T12:00:00Z';
 const metadata = () => ({ id: crypto.randomUUID(), version: 1, createdAt: at, updatedAt: at });

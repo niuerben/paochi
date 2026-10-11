@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { id, subject } from '../foundations/common.js';
+import type { Task } from './runtime.js';
 import {
   profileSchema,
   evidenceSchema,
@@ -11,6 +12,23 @@ import {
   assessmentSchema,
   profileEntrySchema,
 } from '../career/index.js';
+import {
+  formFieldDefinitionSchema,
+  structuredArtifactSchema,
+  resumeMissingSchema,
+  formAnswerTextSchema,
+  formFieldsProposalSchema,
+  formBatchReceiptSchema,
+  resumeExportOutput,
+} from '../career/materials.js';
+import {
+  browserApplicationBindingSchema,
+  materialVersionSchema,
+  observedApplicationFormSchema,
+  applicationFillResultSchema,
+  observedApplicationReviewSchema,
+  applicationSubmissionResultSchema,
+} from '../infrastructure/automation/form.js';
 const ref = z.object({ id, version: z.number().int().positive() });
 export const toolSpecs = {
   get_profile: {
@@ -146,20 +164,6 @@ export const toolPolicies = Object.fromEntries(
   }
 >;
 
-
-
-
-
-import {
-  formFieldDefinitionSchema,
-  structuredArtifactSchema,
-  resumeMissingSchema,
-  formAnswerTextSchema,
-  formFieldsProposalSchema,
-  formBatchReceiptSchema,
-  resumeExportOutput,
-} from '../career/materials.js';
-
 const materialContext = {
   preparationId: id,
   preparationVersion: z.number().int().positive(),
@@ -288,16 +292,6 @@ export const materialToolPolicy = {
   activation: 'NEXT_IMPLEMENTATION_STAGE_ONLY',
 } as const;
 
-
-
-
-
-
-import {
-  browserApplicationBindingSchema, materialVersionSchema, observedApplicationFormSchema,
-  applicationFillResultSchema, observedApplicationReviewSchema, applicationSubmissionResultSchema,
-} from '../automation/form.js';
-
 const browserContext = {
   binding: browserApplicationBindingSchema,
   formSnapshotId: id,
@@ -362,5 +356,12 @@ export const browserApplicationToolPolicy = {
   idempotency: 'WORK_ITEM_CALL_ID_INPUT_HASH_AND_SUBMISSION_OPERATION_ID',
   submissionDigest: ['ACTION', 'TASK', 'JOB', 'BROWSER_SESSION', 'PAGE_REVISION', 'MATERIAL_VERSION', 'REVIEW', 'AUTHORIZATION', 'INPUT'],
 } as const;
+
+/** 工具注册与执行端口契约 */
+export interface ToolRegistryPort {
+  getDefinitions(workflow: string): unknown[];
+  execute(call: { id: string; name: string; input: unknown }, task: Task): Promise<unknown>;
+}
+
 
 

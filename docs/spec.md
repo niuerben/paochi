@@ -27,25 +27,37 @@ $$\text{项目计划 (Plan)} \stackrel{\text{派生}}{\longrightarrow} \text{总
 ### 1.2 运行时单向依赖链条
 
 代码工程层面遵循严格的单向依赖链条：
-$$\text{contracts (契约)} \longrightarrow \text{domain (领域)} \longrightarrow \text{application (用例)} \longrightarrow \text{agent / infrastructure (引擎/外设)} \longrightarrow \text{apps (端应用)}$$
+$$\text{contracts (契约)} \longrightarrow \text{agent / infrastructure (引擎/外设)} \longrightarrow \text{server (调度宿主)} \longrightarrow \text{apps (端应用)}$$
 
 ```mermaid
 graph TD
     UI[apps/web / apps/desktop] --> SDK[packages/sdk]
     Server[apps/server] --> Infra[packages/infrastructure]
     Server --> Agent[packages/agent]
-    Server --> App[packages/application]
 
-    Agent --> App
-    Agent --> Domain[packages/domain]
-    Infra --> App
-    Infra --> Domain
-
-    App --> Domain
-    App --> Contracts[packages/contracts]
-    Domain --> Contracts
+    Agent --> Contracts[packages/contracts]
+    Infra --> Contracts
     SDK --> Contracts
+    Server --> Contracts
 ```
+
+---
+
+### 1.3 分模块技术规范文档编写标准 (Specification Layout Standard)
+
+所有分模块规范文档（`docs/spec_*.md`）必须严格遵循标准化的结构布局，严禁随意增设或删减二级标题关键词。
+
+#### 1. 二级标题固定标准 (Canonical H2 Headings)
+二级标题是系统级关键字，全仓必须严格统一，名称不能自由发挥：
+1. **`## 1. 模块定位与职责`**：明确物理位置、系统分层定位与 2~4 条核心职责要点。
+2. **`## 2. 内部结构划分`**：提供源码树形目录展示（文件级扁平化，除特殊子包外杜绝虚浮的深层目录划分）。
+3. **`## 3. 核心协作架构`**：**（特例保留）** 目前**仅限 `spec_agent.md`** 编写，阐述复杂的五大模块协同流转；其他单体内聚模块**严禁自作主张编写该章节**。
+4. **`## 4. 核心机制`**（无协作架构时为 `## 3. 核心机制`）：按子模块或文件职责划分三级标题（如 `### 3.1 xxx.ts`），正向陈述机制逻辑。
+5. **`## 5. 验收准则`**（无协作架构时为 `## 4. 验收准则`）：下设标准化三级标题（如 `### 4.1 某某验收准则 (Acceptance Criteria)`），列出不可妥协的确定性验收项（AC 编码）。
+
+#### 2. 层级约束法则
+* **禁止将机制平铺为二级标题**：所有机制必须收敛在“核心机制”下的三级标题（`###`）展开；
+* **验收准则作为专职章节**：所有验收准则（如运行时验收准则）统一作为“验收准则”下的三级标题展开。
 
 ---
 
@@ -53,11 +65,9 @@ graph TD
 
 | 模块目录 | 类型 | 核心职责 | 对应分模块规范 |
 | :--- | :--- | :--- | :--- |
-| **`packages/contracts`** | 共享包 | 全局唯一事实标准，五大主题目录分层（Foundations, Career Domain, Agent System, Automation, System） | [`docs/spec_contracts.md`](file:///D:/2_program/paochi/docs/spec_contracts.md) |
-| **`packages/domain`** | 共享包 | 纯业务领域模型 Career Domain、状态机（画像、机会、投递、Offer决策） | [`docs/spec_domain.md`](file:///D:/2_program/paochi/docs/spec_domain.md) |
-| **`packages/application`** | 共享包 | 业务用例服务编排（CareerService 等）与依赖倒置端口（Ports） | [`docs/spec_application.md`](file:///D:/2_program/paochi/docs/spec_application.md) |
+| **`packages/contracts`** | 共享包 | 全局唯一事实标准，五大主题目录分层（Foundations, Career, Agent, Infrastructure, System） | [`docs/spec_contracts.md`](file:///D:/2_program/paochi/docs/spec_contracts.md) |
 | **`packages/agent`** | 共享包 | Agent 运行时循环、检查点快照恢复、记忆与工具网关 | [`docs/spec_agent.md`](file:///D:/2_program/paochi/docs/spec_agent.md) |
-| **`packages/infrastructure`** | 共享包 | 外部基础设施实现：SQLite 仓储、TanStack AI 模型、Playwright 驱动 | [`docs/spec_infrastructure.md`](file:///D:/2_program/paochi/docs/spec_infrastructure.md) |
+| **`packages/infrastructure`** | 共享包 | 外部基础设施实现：SQLite 仓储、大模型连接、Playwright 驱动与网络窃听 | [`docs/spec_infrastructure.md`](file:///D:/2_program/paochi/docs/spec_infrastructure.md) |
 | **`packages/sdk`** | 共享包 | 类型安全的前后端 API Client 与 SSE 数据流订阅通道 | [`docs/spec_sdk.md`](file:///D:/2_program/paochi/docs/spec_sdk.md) |
 | **`apps/server`** | 端应用 | Hono HTTP 进程、任务调度引擎、单实例锁与日志轮转 | [`docs/spec_server.md`](file:///D:/2_program/paochi/docs/spec_server.md) |
 | **`apps/desktop`** | 端应用 | Electron 桌面宿主、后台常驻托盘、守护 Server 子进程、受限 IPC | [`docs/spec_desktop.md`](file:///D:/2_program/paochi/docs/spec_desktop.md) |
@@ -69,6 +79,7 @@ graph TD
 
 1. **契约至上 (Contract-Driven)**：
    * 所有内部通信、持久化 DTO、前后端交互、大模型工具传参必须从 `@paochi/contracts` 导入类型并由 Zod 解析校验。
+   * 入参 Schema 统一命名为 `InputSchema`（类型为 `Input`），出参 Schema 统一命名为 `OutputSchema`（类型为 `Output`）。
    * 修改命令强制要求 `operationId`（幂等控制）与 `expectedVersion`（乐观并发控制）。
 2. **测试就近放置 (Colocated Tests)**：
    * 单元测试与包集成测试统一位于各自子包的 `test/` 目录下（如 `packages/contracts/test/`）。

@@ -14,8 +14,7 @@ packages/contracts/src/
 ├── foundations/      # 基础标量 (common)、安全策略 (policies)、实体注册表 (registry)
 ├── career/           # 求职业务实体 (Profile, Job, Opportunity, Application 等) 与材料针对性定制
 ├── agent/            # Agent 运行态 (Session, Task, Run, Checkpoint)、上下文装配与工具注册 (ToolRegistryPort)
-├── automation/       # 自动化表单快照 (form) 与人机协同卡片 (interaction)
-├── infrastructure/   # 外部存储与基础设施端口契约 (RuntimeStorePort, ModelPort)
+├── infrastructure/   # 外部基础设施与自动化端口契约 (RuntimeStorePort, ModelPort, JobSearchPort, automation/)
 ├── system/           # 持久化消息 (Message)、领域事件 (events) 与 API 路由结构
 └── index.ts          # 统一 Barrel Export 入口
 ```
@@ -34,14 +33,19 @@ packages/contracts/src/
 | **运行时恢复** | `resume` | `ResumeInput` | `ResumeOutput` | 基于最新 Checkpoint 恢复执行 |
 | **运行时中枢** | `AgentRuntime` | `store`, `model?`, `tools?` | - | 运行时核心依赖注入容器契约 |
 | **模型接口** | `ModelPort` | `messages`, `tools?` | `text?`, `tool_calls?` | 大模型调用抽象端口契约 (`infrastructure/model.ts`) |
-| **工具注册** | `ToolRegistryPort` | `workflow`, `call`, `task` | `execute` 结果 | 工具注册与执行端口契约 (`agent/tool.ts`) |
+| **工具注册** | `ToolRegistryPort` | `workflow`, `call`, `task` | `execute` 结果 | 工具注册与执行端口契约 (`agent/tools.ts`) |
 | **存储接口** | `RuntimeStorePort` | 10 个确定方法 | - | 承接 Task/Run/Checkpoint/ToolExecution 持久化 |
 | **快照接口** | `SnapshotStorePort` | 4 个确定方法 | - | 提供画像/证据/会话/消息业务数据快照 |
+| **浏览器搜索** | `JobSearchPort` | `JobSearchInput` / `NetworkInterceptionInput` | `JobSearchOutput` / `NetworkInterceptionOutput` | 岗位搜索与网络窃听外部端口契约 (`infrastructure/browser.ts`) |
 
 ---
 
 ## 4. 全局设计规范与质量约束
 
-1. **统一出口**：外部模块统一通过 `import { ... } from '@paochi/contracts'` 引用，严禁跨模块深层相对路径。
-2. **入参设防**：所有文本字段强制 `.trim()` 并设长度上下限；外部 URL 强制校验 HTTPS。
-3. **幂等与版本**：写操作命令统一包含 `operationId`，更新命令统一包含 `expectedVersion`。
+1. **命名一致性（Schema 命名法则）**：
+   * **函数与接口入参 Schema 一律使用 `InputSchema` 后缀**（对应类型为 `Input` 后缀），如 `jobSearchInputSchema` / `JobSearchInput`、`networkInterceptionInputSchema` / `NetworkInterceptionInput`、`contextInputSchema` / `ContextInput`；
+   * **函数与接口出参 Schema 一律使用 `OutputSchema` 后缀**（对应类型为 `Output` 后缀），如 `jobSearchOutputSchema` / `JobSearchOutput`、`networkInterceptionOutputSchema` / `NetworkInterceptionOutput`、`contextOutputSchema` / `ContextOutput`；
+   * 杜绝使用 `ParamsSchema`、`ResultSchema`、`ArgsSchema` 等混淆别名。
+2. **统一出口**：外部模块统一通过 `import { ... } from '@paochi/contracts'` 引用，严禁跨模块深层相对路径。
+3. **入参设防**：所有文本字段强制 `.trim()` 并设长度上下限；外部 URL 强制校验 HTTPS。
+4. **幂等与版本**：写操作命令统一包含 `operationId`，更新命令统一包含 `expectedVersion`。
