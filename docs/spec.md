@@ -31,14 +31,15 @@ $$\text{contracts (契约)} \longrightarrow \text{agent / infrastructure (引擎
 
 ```mermaid
 graph TD
-    UI[apps/web / apps/desktop] --> SDK[packages/sdk]
-    Server[apps/server] --> Infra[packages/infrastructure]
-    Server --> Agent[packages/agent]
+    Contracts[packages/contracts] --> Agent[packages/agent]
+    Contracts --> Infra[packages/infrastructure]
+    Contracts --> SDK[packages/sdk]
+    Contracts --> Server[apps/server]
 
-    Agent --> Contracts[packages/contracts]
-    Infra --> Contracts
-    SDK --> Contracts
-    Server --> Contracts
+    Agent --> Server
+    Infra --> Server
+    Server --> UI[apps/web / apps/desktop]
+    SDK --> UI
 ```
 
 ---
