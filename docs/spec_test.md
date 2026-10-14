@@ -83,6 +83,7 @@
 | **SMOKE-OPPO-01** | OPPO 真实寻梦实习窃听 | 自主拉起真实 Chromium，直奔真实 OPPO 校招页截获真实 `openapi/position/pageNew`，断言 `records.length > 0` 并核验首条岗位真实字段。 | 独立运行：<br>`pnpm test:smoke` |
 | **SMOKE-DEV-01** | 开发者模式：拉到底部 + 翻页到底 并导出全量校招 oppo.csv | 访问全量校招列表（无 Intern 过滤，共 237 条，约 24 页），调用 `interceptNetworkJobs_dev` 配合 `postExtractAction: 'PAGINATE_ALL'`，驱动必须向下滚动到底部激发出分页器，随后循环点击翻页直至末页，把全量 237 条记录统一写入 `packages/infrastructure/test/smoke/dev_result/oppo.csv`；严格断言 CSV 数据行数完全等于 OPPO 官方接口披露的岗位总数 `total >= 200`（精确到 237 条，少一条即未翻到底）。 | 独立运行：<br>`pnpm test:smoke` |
 | **SMOKE-DEV-02** | 开发者模式：vivo 全量校招（含实习，251条）翻页到底并导出 vivo.csv | 访问 vivo 全量校园招聘页面（`https://hr-campus.vivo.com/jobs`，全量 251 条，约 13 页），窃听 `POST /api/Jobad/GetJobAdPageList` 并滚动翻页到底，将全量岗位写入 `packages/infrastructure/test/smoke/dev_result/vivo.csv`；严格断言 CSV 数据行数与官方接口返回的 `Count`（当前 251 条，$\ge 200$ 条）严格一致。 | 独立运行：<br>`pnpm test:smoke` |
+| **SMOKE-MODEL-01** | 大模型真实连通与问答冒烟测试 | 基于 `.env` 中的 `TEST_MODEL_*` 配置初始化 `ModelPort`，并向真实大模型发送问答请求，验证远程网络连通与有效文本回执。 | 独立运行：<br>`pnpm test:smoke` |
 
 ---
 
