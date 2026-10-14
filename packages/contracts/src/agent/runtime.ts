@@ -153,35 +153,32 @@ export type ResumeOutput = z.infer<typeof resumeOutputSchema>;
  *     ToolRegistryPort 已移至 ./tools.js
  */
 
-/**
- * 9. AgentRuntime 依赖注入契约
- */
-export interface AgentRuntime {
+export const runtimePolicy = {
+  defaultLeaseMs: 30_000,
+  maxRunDurationMs: 90_000,
+  maxModelCalls: 5,
+  maxToolCalls: 8,
+  heartbeatIntervalMs: 10_000,
+};
+
+export type RuntimePolicy = typeof runtimePolicy;
+
+export interface AgentRuntimeDependencies {
   store: RuntimeStorePort;
-  model?: ModelPort;
+  model: ModelPort;
   tools?: ToolRegistryPort;
+  runtimePolicy?: Partial<RuntimePolicy>;
 }
 
-/**
- * 10. AgentRuntime 对外标准函数签名契约 (严守零别名政策)
- */
+export interface AgentRuntime {
+  new (deps: AgentRuntimeDependencies): AgentRuntime;
+  claim(taskId: string): Promise<ClaimOutput>;
+  run(runId: string): Promise<RunOutput>;
+  resume(taskId: string): Promise<ResumeOutput>;
+  readonly runtimePolicy: RuntimePolicy;
+}
+
 export type claim = (taskId: string) => Promise<ClaimOutput>;
 export type run = (runId: string) => Promise<RunOutput>;
 export type resume = (taskId: string) => Promise<ResumeOutput>;
-
-/**
- * 11. 运行时资源配额与租约控制策略 (runtimePolicy)
- */
-export const runtimePolicy = {
-  /** 默认租约时长 (毫秒) */
-  defaultLeaseMs: 30_000,
-  /** 单次 Run 总时间预算上限 (毫秒) */
-  maxRunDurationMs: 90_000,
-  /** 单次 Run 大模型调用轮次上限 */
-  maxModelCalls: 5,
-  /** 单次 Run 工具调用次数上限 */
-  maxToolCalls: 8,
-  /** 续租心跳间隔 (毫秒) */
-  heartbeatIntervalMs: 10_000,
-} as const;
 

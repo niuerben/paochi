@@ -18,6 +18,10 @@
 4. **一模块一单测原则（One Module, One Unit Test File）**：
    * 每一个源文件模块（如 `packages/infrastructure/src/browser.ts`）严格对应且仅对应一个单元测试文件（如 `packages/infrastructure/test/browser.test.ts`）；
    * 严禁为一个实现模块按内部函数或特性任意拆分多个零散的单测文件（例如严禁拆出 `export.test.ts`）。该模块所承载的所有导出函数与类（如 `getJobPage`、`exportJobs`）的单元测试必须内聚收敛在同一个单测文件中，严格保持 `src/<module>.ts` 与 `test/<module>.test.ts` 的 1:1 镜像关系。
+5. **测试超前于源码与依赖容缺原则（Test-Driven Interface Boundary）**：
+   * 测试作为系统行为与组件契约的最高验收标准，严格先于源码实现编写；
+   * 在测试编写与集成设计阶段，若测试用例中引用了源码尚未实现的类、方法、工厂函数或模块（例如测试中直接实例化 `new SearchAgent(...)`），**此类源码依赖缺失或静态类型未就绪不视作测试设计本身的报错**；
+   * 测试用例本身即为最硬性的交付验收规格（Spec），源码实现团队必须补齐依赖并使测试 100% 跑通，方视为交付通过。
 
 ---
 
@@ -68,6 +72,14 @@
 | :--- | :--- | :--- | :--- |
 | **TC-EXP-CONTRACT-01** | 入参设防与默认格式填充 | 验证 `exportJobsInputSchema`：`format` 缺省自动填补为 `'csv'`，支持显式 `'json'`，限制 `fileName` 最大 255 字符，严格拦截缺少 `platformJobId` 的非法数据。 | `exportJobsInputSchema` |
 | **TC-EXP-CONTRACT-02** | 出参可辨识联合设防 | 验证 `exportJobsOutputSchema`：`SUCCESS` 分支必须包含 `filePath`、`fileName`、`format` 与 `count`，`FAILED` 分支必须包含非空 `error`。 | `exportJobsOutputSchema` |
+
+### 2.5 真实大模型 Agent 运行时实弹冒烟测试集 (`packages/agent/test/smoke/vivo-live.smoke.test.ts`)
+
+独立于日常离线测试，专门用于在真实外网与真实大模型环境下验证 `SearchAgent` 的自主探索、工具调度与岗位抽取交付：
+
+| 用例编号 | 测试名称 | 被测规则与断言目标 | 契约对齐依据 | 执行方式 |
+| :--- | :--- | :--- | :--- | :--- |
+| **SMOKE-AGENT-VIVO-01** | vivo 校园招聘真实大模型端到端搜索与 CSV 导出 | 遵循全依赖注入（Option A），向 `SearchAgent` 显式注入底层存储接口（`RuntimeStorePort`）与外设驱动。基于 `.env` 配置真实连接大模型（`MODEL_API_KEY`, `MODEL_BASE_URL`, `MODEL_NAME`），由 `SearchAgent` 自主驱动浏览器访问 vivo 招聘官网（`https://hr-campus.vivo.com/`），通过工具循环探索并提取校招岗位，最终将岗位表格写入 `packages/agent/test/smoke/dev_result/vivo.csv`；严格断言 CSV 文件存在、包含 UTF-8 BOM/标准表头且数据行 $\ge 1$ 条有效岗位数据，同时核验底层 Store 中的任务实体与状态被完整持久化。 | `RuntimeStorePort`<br>`browserToolSpecs.getJobPage`<br>`exportJobs`<br>`SearchAgent` | 独立运行：<br>`pnpm test:smoke` |
 
 ---
 

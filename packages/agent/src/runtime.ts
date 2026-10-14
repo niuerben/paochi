@@ -11,7 +11,8 @@ import {
   checkpointSchema,
   toolExecutionSchema,
   runtimePolicy,
-  type AgentRuntime as RuntimeDependencies,
+  type RuntimePolicy,
+  type AgentRuntimeDependencies,
   type ClaimOutput,
   type RunOutput,
   type ResumeOutput,
@@ -21,12 +22,20 @@ import {
 } from '@paochi/contracts';
 
 export class AgentRuntime {
-  constructor(private readonly deps: RuntimeDependencies) {}
+  static readonly runtimePolicy = runtimePolicy;
+  readonly runtimePolicy: RuntimePolicy;
+
+  constructor(private readonly deps: AgentRuntimeDependencies) {
+    this.runtimePolicy = {
+      ...runtimePolicy,
+      ...deps.runtimePolicy,
+    };
+  }
 
   async claim(taskId: string): Promise<ClaimOutput> {
     claimInputSchema.parse({ taskId });
     const claimed = claimOutputSchema.parse(
-      await this.deps.store.claimTask(taskId, runtimePolicy.defaultLeaseMs),
+      await this.deps.store.claimTask(taskId, this.runtimePolicy.defaultLeaseMs),
     );
     if (
       claimed.task.id !== taskId || claimed.run.taskId !== taskId ||
@@ -66,16 +75,16 @@ export class AgentRuntime {
       run.toolCalls = Math.max(run.toolCalls, checkpoint.toolCalls);
     }
     const started = Date.now();
-    await this.deps.store.renewLease(task.id, run.id, runtimePolicy.defaultLeaseMs);
+    await this.deps.store.renewLease(task.id, run.id, this.runtimePolicy.defaultLeaseMs);
     let renewed = Date.now();
 
     for (;;) {
       task = await this.guard(run);
-      if (Date.now() - started >= runtimePolicy.maxRunDurationMs) {
+      if (Date.now() - started >= this.runtimePolicy.maxRunDurationMs) {
         return this.commit(task, run, checkpoint, 'QUEUED', 'RUN_TIMEOUT');
       }
-      if (Date.now() - renewed >= runtimePolicy.heartbeatIntervalMs) {
-        await this.deps.store.renewLease(task.id, run.id, runtimePolicy.defaultLeaseMs);
+      if (Date.now() - renewed >= this.runtimePolicy.heartbeatIntervalMs) {
+        await this.deps.store.renewLease(task.id, run.id, this.runtimePolicy.defaultLeaseMs);
         renewed = Date.now();
         task = await this.guard(run);
       }
@@ -83,11 +92,11 @@ export class AgentRuntime {
       if (checkpoint.phase === 'TOOLS') {
         while (checkpoint.pendingCalls.length > 0) {
           task = await this.guard(run);
-          if (Date.now() - started >= runtimePolicy.maxRunDurationMs) {
+          if (Date.now() - started >= this.runtimePolicy.maxRunDurationMs) {
             return this.commit(task, run, checkpoint, 'QUEUED', 'RUN_TIMEOUT');
           }
-          if (Date.now() - renewed >= runtimePolicy.heartbeatIntervalMs) {
-            await this.deps.store.renewLease(task.id, run.id, runtimePolicy.defaultLeaseMs);
+          if (Date.now() - renewed >= this.runtimePolicy.heartbeatIntervalMs) {
+            await this.deps.store.renewLease(task.id, run.id, this.runtimePolicy.defaultLeaseMs);
             renewed = Date.now();
             task = await this.guard(run);
           }
@@ -105,7 +114,7 @@ export class AgentRuntime {
             }
             result = receipt.result;
           } else {
-            if (run.toolCalls >= runtimePolicy.maxToolCalls) {
+            if (run.toolCalls >= this.runtimePolicy.maxToolCalls) {
               return this.commit(task, run, checkpoint, 'QUEUED', 'TOOL_BUDGET');
             }
             if (!this.deps.tools) throw new Error('TOOL_PORT_REQUIRED');
@@ -150,7 +159,7 @@ export class AgentRuntime {
         checkpoint.phase = 'MODEL';
         await this.save(run, checkpoint);
       }
-      if (run.modelCalls >= runtimePolicy.maxModelCalls) {
+      if (run.modelCalls >= this.runtimePolicy.maxModelCalls) {
         return this.commit(task, run, checkpoint, 'QUEUED', 'MODEL_BUDGET');
       }
       if (!this.deps.model) throw new Error('MODEL_PORT_REQUIRED');

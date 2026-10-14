@@ -31,7 +31,7 @@ packages/contracts/src/
 | **运行时认领** | `claim` | `ClaimInput` | `ClaimOutput` | 原子认领任务并分配 Run 与租约 |
 | **运行时执行** | `run` | `RunInput` | `RunOutput` | 驱动执行循环与检查点推进 |
 | **运行时恢复** | `resume` | `ResumeInput` | `ResumeOutput` | 基于最新 Checkpoint 恢复执行 |
-| **运行时中枢** | `AgentRuntime` | `store`, `model?`, `tools?` | - | 运行时核心依赖注入容器契约 |
+| **运行时中枢** | `AgentRuntime` | `store`, `model`, `tools?` | - | 运行时核心类与依赖注入契约 (含 `runtimePolicy` 及 `new`) (`agent/runtime.ts`) |
 | **模型接口** | `ModelPort` | `messages`, `tools?` | `text?`, `tool_calls?` | 大模型调用抽象端口契约 (`infrastructure/model.ts`) |
 | **工具注册** | `ToolRegistryPort` | 3 个确定方法 (`registryTool`, `getDefinitions`, `execute`) | - | 工具注册与执行端口契约 (`agent/tools.ts`) |
 | **存储接口** | `RuntimeStorePort` | 10 个确定方法 | - | 承接 Task/Run/Checkpoint/ToolExecution 持久化 |

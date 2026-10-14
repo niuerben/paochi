@@ -137,7 +137,8 @@ describe('AgentRuntime: 运行时执行中枢测试集', () => {
       commitTask: async () => {},
     };
 
-    const runtime = new AgentRuntime({ store: storeStub });
+    const dummyModel = { callModel: async () => ({}) } as unknown as ModelPort;
+    const runtime = new AgentRuntime({ store: storeStub, model: dummyModel });
     const claimResult = await runtime.claim(queuedTask.id);
 
     expect(claimResult.task.status).toBe('RUNNING');
@@ -504,13 +505,27 @@ describe('AgentRuntime: 运行时执行中枢测试集', () => {
 
     const result = await runtime.run(run.id);
 
-    // 严格断言：
-    // 1. 模型调用次数刚好受限于官方契约 runtimePolicy.maxModelCalls (5 次)
-    expect(modelCallCount).toBe(runtimePolicy.maxModelCalls);
+    expect(AgentRuntime.runtimePolicy.maxModelCalls).toBe(5);
+    expect(runtime.runtimePolicy.maxToolCalls).toBe(8);
+    expect(modelCallCount).toBe(AgentRuntime.runtimePolicy.maxModelCalls);
     // 2. 超限立刻熔断：Task 状态原子置回 QUEUED，租约彻底清空释放
     expect(finalTaskStatus).toBe('QUEUED');
     expect(finalLeaseUntil).toBeUndefined();
     // 3. 本次 Run 执行轨迹标记为 INTERRUPTED (中断重排)
     expect(result.status).toBe('INTERRUPTED');
+  });
+
+  it('TC-08: 能够在实例化 AgentRuntime 时按需覆盖 runtimePolicy 配额', () => {
+    const dummyStore: any = {};
+    const dummyModel: any = { callModel: async () => ({}) };
+
+    const runtime = new AgentRuntime({
+      store: dummyStore,
+      model: dummyModel,
+      runtimePolicy: { maxModelCalls: 10, defaultLeaseMs: 60_000 },
+    });
+    expect(runtime.runtimePolicy.maxModelCalls).toBe(10);
+    expect(runtime.runtimePolicy.defaultLeaseMs).toBe(60_000);
+    expect(runtime.runtimePolicy.maxToolCalls).toBe(8);
   });
 });

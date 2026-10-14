@@ -12,7 +12,7 @@
     "start": "node --env-file-if-exists=.env dist/server.cjs",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
-    "test:smoke": "vitest run packages/infrastructure/test/smoke --reporter=verbose",
+    "test:smoke": "vitest run --config vitest.smoke.config.ts --reporter=verbose",
     "build": "node scripts/build.mjs",
     "desktop": "electron .",
     "package:win": "pnpm build && electron-builder --win nsis --x64",
