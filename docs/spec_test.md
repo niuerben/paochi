@@ -79,7 +79,7 @@
 
 | 用例编号 | 测试名称 | 被测规则与断言目标 | 契约对齐依据 | 执行方式 |
 | :--- | :--- | :--- | :--- | :--- |
-| **SMOKE-AGENT-VIVO-01** | vivo 校园招聘真实大模型端到端搜索与 CSV 导出 | 遵循全依赖注入（Option A），向 `SearchAgent` 显式注入底层存储接口（`RuntimeStorePort`）与外设驱动。基于 `.env` 配置真实连接大模型（`MODEL_API_KEY`, `MODEL_BASE_URL`, `MODEL_NAME`），由 `SearchAgent` 自主驱动浏览器访问 vivo 招聘官网（`https://hr-campus.vivo.com/`），通过工具循环探索并提取校招岗位，最终将岗位表格写入 `packages/agent/test/smoke/dev_result/vivo.csv`；严格断言 CSV 文件存在、包含 UTF-8 BOM/标准表头且数据行 $\ge 1$ 条有效岗位数据，同时核验底层 Store 中的任务实体与状态被完整持久化。 | `RuntimeStorePort`<br>`browserToolSpecs.getJobPage`<br>`exportJobs`<br>`SearchAgent` | 独立运行：<br>`pnpm test:smoke` |
+| **SMOKE-AGENT-VIVO-01** | vivo 校园招聘真实大模型端到端搜索与 CSV 导出 | 遵循全依赖注入（Option A），测试端自行实现并注入轻量 `InMemoryRuntimeStore`（实现契约 `RuntimeStorePort`），向被测类 `SearchAgent`（位于 `packages/agent/src/runtime.ts`）显式注入存储与外设驱动。基于 `.env` 配置真实连接大模型（`MODEL_API_KEY`, `MODEL_BASE_URL`, `MODEL_NAME`），由 `SearchAgent` 自主驱动浏览器访问 vivo 招聘官网（`https://hr-campus.vivo.com/`），通过工具循环探索并提取校招岗位，最终将岗位表格写入 `packages/agent/test/smoke/dev_result/vivo.csv`；严格断言 CSV 文件存在、包含 UTF-8 BOM/标准表头且数据行 $\ge 1$ 条有效岗位数据，同时核验底层 Store 中的任务实体与状态被完整持久化。 | `RuntimeStorePort`<br>`browserToolSpecs.getJobPage`<br>`exportJobs`<br>`SearchAgent` | 独立运行：<br>`pnpm test:smoke` |
 
 ---
 
