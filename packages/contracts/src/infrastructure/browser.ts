@@ -129,12 +129,30 @@ export type GetJobPageOutput = z.infer<typeof getJobPageOutputSchema>;
  */
 export type getJobPage = (input: GetJobPageInput) => Promise<GetJobPageOutput>;
 
-/**
- * 浏览器岗位搜索端口契约 (JobSearchPort)
- * 由 infrastructure 层实现，暴露给上层调用
- */
-export interface JobSearchPort {
-  /** 高层复合搜索接口 */
-  searchJobs(input: JobSearchInput): Promise<JobSearchOutput>;
-}
+export const exportJobsInputSchema = z.object({
+  jobs: z.array(rawDiscoveredJobSchema),
+  format: z.enum(['csv', 'json']).default('csv'),
+  fileName: z.string().trim().min(1).max(255).optional(),
+  exportDir: z.string().trim().min(1).optional(),
+  outputPath: z.string().trim().min(1).optional(),
+});
+export type ExportJobsInput = z.infer<typeof exportJobsInputSchema>;
+
+export const exportJobsOutputSchema = z.discriminatedUnion('status', [
+  z.object({
+    status: z.literal('SUCCESS'),
+    filePath: z.string().min(1),
+    fileName: z.string().min(1),
+    format: z.enum(['csv', 'json']),
+    count: z.number().int().min(0),
+    content: z.string().optional(),
+  }),
+  z.object({
+    status: z.literal('FAILED'),
+    error: z.string().min(1),
+  }),
+]);
+export type ExportJobsOutput = z.infer<typeof exportJobsOutputSchema>;
+
+export type exportJobs = (input: ExportJobsInput) => Promise<ExportJobsOutput>;
 

@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { base, date, id, subject, workflow } from '../foundations/common.js';
+import { base, date, id, subject } from '../foundations/common.js';
 import type { RuntimeStorePort } from '../infrastructure/store.js';
 import type { ModelPort } from '../infrastructure/model.js';
 import type { ToolRegistryPort } from './tools.js';
@@ -9,11 +9,10 @@ export type { ToolRegistryPort } from './tools.js';
 
 /**
  * 1. 运行时长任务实体契约 (Task)
- * 记录工作流目标、当前代次 (generation)、租约心跳 (leaseUntil) 与检查点索引
+ * 记录任务目标、当前代次 (generation)、租约心跳 (leaseUntil) 与检查点索引
  */
 export const taskSchema = base.extend({
   sessionId: id,
-  workflow,
   subject,
   reason: z.string(),
   payload: z.record(z.string(), z.unknown()),

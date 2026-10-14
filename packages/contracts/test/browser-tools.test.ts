@@ -4,6 +4,10 @@ import {
   browserToolResultSchema,
   browserToolPolicy,
 } from '../src/agent/tools.js';
+import {
+  exportJobsInputSchema,
+  exportJobsOutputSchema,
+} from '../src/infrastructure/browser.js';
 
 describe('browserToolSpecs: getJobPage 工具契约与入参出参校验测试集', () => {
   const tool = browserToolSpecs.getJobPage;
@@ -13,7 +17,6 @@ describe('browserToolSpecs: getJobPage 工具契约与入参出参校验测试�
     expect(tool.description).toContain('OPEN');
     expect(tool.description).toContain('CLICK');
     expect(tool.write).toBe(true);
-    expect(browserToolPolicy.workflows).toContain('discover-jobs');
     expect(browserToolPolicy.activation).toBe('ALWAYS_AVAILABLE');
   });
 
@@ -154,5 +157,78 @@ describe('browserToolSpecs: getJobPage 工具契约与入参出参校验测试�
         error: { code: 'EXECUTION_REJECTED', message: '工具被风控拦截' },
       }).success
     ).toBe(true);
+  });
+});
+
+describe('exportJobs: 岗位数据导出契约与入参出参校验测试集', () => {
+  it('TC-EXP-CONTRACT-01: exportJobsInputSchema 严格设防并提供默认值', () => {
+    // 默认 format 为 csv
+    const parsed = exportJobsInputSchema.parse({
+      jobs: [
+        {
+          platformJobId: 'oppo-101',
+          title: 'AI 架构师',
+          company: 'OPPO',
+          location: '深圳',
+          salary: '40-60K',
+          url: 'https://careers.oppo.com/campus/101',
+        },
+      ],
+    });
+    expect(parsed.format).toBe('csv');
+    expect(parsed.jobs).toHaveLength(1);
+
+    // 显式指定 json 格式及可选路径
+    const custom = exportJobsInputSchema.parse({
+      jobs: [],
+      format: 'json',
+      fileName: 'jobs.json',
+      exportDir: './dist',
+      outputPath: './dist/jobs.json',
+    });
+    expect(custom.format).toBe('json');
+    expect(custom.fileName).toBe('jobs.json');
+
+    // 非法 format 拦截
+    expect(
+      exportJobsInputSchema.safeParse({
+        jobs: [],
+        format: 'xml',
+      }).success
+    ).toBe(false);
+
+    // 缺少必要字段的 job 项拦截
+    expect(
+      exportJobsInputSchema.safeParse({
+        jobs: [{ title: '缺少 platformJobId' }],
+      }).success
+    ).toBe(false);
+  });
+
+  it('TC-EXP-CONTRACT-02: exportJobsOutputSchema 校验 SUCCESS 与 FAILED 鉴别联合分支', () => {
+    // 1. 成功出参
+    const successRes = {
+      status: 'SUCCESS',
+      filePath: '/path/to/oppo.csv',
+      fileName: 'oppo.csv',
+      format: 'csv',
+      count: 237,
+      content: 'platformJobId,title,company\noppo-1,工程师,OPPO',
+    };
+    expect(exportJobsOutputSchema.safeParse(successRes).success).toBe(true);
+
+    // 2. 失败出参
+    const failedRes = {
+      status: 'FAILED',
+      error: '导出文件系统写入权限不足',
+    };
+    expect(exportJobsOutputSchema.safeParse(failedRes).success).toBe(true);
+
+    // 3. 缺少必要错误信息的失败出参应被拦截
+    expect(
+      exportJobsOutputSchema.safeParse({
+        status: 'FAILED',
+      }).success
+    ).toBe(false);
   });
 });

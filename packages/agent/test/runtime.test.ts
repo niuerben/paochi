@@ -37,7 +37,6 @@ describe('AgentRuntime: 运行时执行中枢测试集', () => {
     return taskSchema.parse({
       ...meta(),
       sessionId: baseSession.id,
-      workflow: 'scan-opportunities',
       subject: { kind: 'conversation', id: crypto.randomUUID(), version: 0 },
       reason: '岗位机会评估',
       payload: {},
@@ -194,6 +193,7 @@ describe('AgentRuntime: 运行时执行中枢测试集', () => {
       execute: async () => {
         throw new Error('TOOL_CRASHED_MID_EXECUTION');
       },
+      registryTool: () => {},
     };
 
     const runtime = new AgentRuntime({
@@ -266,6 +266,7 @@ describe('AgentRuntime: 运行时执行中枢测试集', () => {
         toolExecuted = true;
         return { count: 1 };
       },
+      registryTool: () => {},
     };
 
     const modelStub: ModelPort = {
@@ -330,6 +331,7 @@ describe('AgentRuntime: 运行时执行中枢测试集', () => {
     const toolsStub: ToolRegistryPort = {
       getDefinitions: () => [{ name: 'present_interaction' }],
       execute: async () => ({ suspended: true, phase: 'WAITING_INPUT' }),
+      registryTool: () => {},
     };
 
     const runtime = new AgentRuntime({
@@ -491,6 +493,7 @@ describe('AgentRuntime: 运行时执行中枢测试集', () => {
     const toolsStub: ToolRegistryPort = {
       getDefinitions: () => [{ name: 'search_job' }],
       execute: async () => ({ count: 1 }),
+      registryTool: () => {},
     };
 
     const runtime = new AgentRuntime({

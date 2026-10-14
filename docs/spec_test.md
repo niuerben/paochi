@@ -15,6 +15,9 @@
 3. **单用例单主题（Single Responsibility per `it` Block）**：
    * 每个 `it(...)` 测试用例只聚焦单一行为与单一验收点；
    * 杜绝使用“与”字将多项不同职责的断言揉杂在同一个测试用例中。
+4. **一模块一单测原则（One Module, One Unit Test File）**：
+   * 每一个源文件模块（如 `packages/infrastructure/src/browser.ts`）严格对应且仅对应一个单元测试文件（如 `packages/infrastructure/test/browser.test.ts`）；
+   * 严禁为一个实现模块按内部函数或特性任意拆分多个零散的单测文件（例如严禁拆出 `export.test.ts`）。该模块所承载的所有导出函数与类（如 `getJobPage`、`exportJobs`）的单元测试必须内聚收敛在同一个单测文件中，严格保持 `src/<module>.ts` 与 `test/<module>.test.ts` 的 1:1 镜像关系。
 
 ---
 
@@ -57,13 +60,24 @@
 | **TC-TOOL-03** | 语义快照与异常分支 | 验证 `SUCCESS`（语义元素与文本摘要）及 `NEED_TAKEOVER`/`TIMED_OUT`/`FAILED` 鉴别联合分支。 | `getJobPageOutputSchema` |
 | **TC-TOOL-04** | 工具回执包装兼容性 | 验证 `browserToolResultSchema` 能同时承接正常页面快照出参和系统级标准工具失败对象（`toolFailureSchema`）。 | `browserToolResultSchema` |
 
+### 2.4 岗位数据导出契约测试集 (`packages/contracts/test/browser-tools.test.ts`)
+
+针对 `exportJobsInputSchema` 与 `exportJobsOutputSchema` 的静态设防与回执结构进行确定性校验：
+
+| 用例编号 | 测试名称 | 被测规则与断言目标 | 契约对齐依据 |
+| :--- | :--- | :--- | :--- |
+| **TC-EXP-CONTRACT-01** | 入参设防与默认格式填充 | 验证 `exportJobsInputSchema`：`format` 缺省自动填补为 `'csv'`，支持显式 `'json'`，限制 `fileName` 最大 255 字符，严格拦截缺少 `platformJobId` 的非法数据。 | `exportJobsInputSchema` |
+| **TC-EXP-CONTRACT-02** | 出参可辨识联合设防 | 验证 `exportJobsOutputSchema`：`SUCCESS` 分支必须包含 `filePath`、`fileName`、`format` 与 `count`，`FAILED` 分支必须包含非空 `error`。 | `exportJobsOutputSchema` |
+
 ---
 
 ## 3. 基础设施模块测试套件矩阵 (Infrastructure Test Suite Matrix)
 
-### 3.1 页面原子交互与语义快照探索测试集 (`packages/infrastructure/test/browser.test.ts`)
+### 3.1 浏览器与数据导出驱动测试集 (`packages/infrastructure/test/browser.test.ts`)
 
-本套件严格对齐 `docs/spec_infrastructure.md` 中的 **AC-INFRA-03 与 AC-INFRA-04** 验收准则，测试入口函数为契约函数 **`getJobPage`**（实现契约 `getJobPage = (input: GetJobPageInput) => Promise<GetJobPageOutput>`，方便工具注册直接接通，严禁别名），基于本地受控 HTTP 靶场服务进行零外部网络依赖的确定性断言：
+本套件遵循“一模块一单测原则”，全量收敛测试入口函数 **`getJobPage`**（实现契约 `getJobPage = (input: GetJobPageInput) => Promise<GetJobPageOutput>`）与 **`exportJobs`**（实现契约 `exportJobs = (input: ExportJobsInput) => Promise<ExportJobsOutput>`），严禁多文件分散：
+
+#### 3.1.1 页面原子交互与语义快照探索 (getJobPage)
 
 | 用例编号 | 测试名称 | 被测规则与断言目标 | 契约对齐依据 |
 | :--- | :--- | :--- | :--- |
@@ -73,6 +87,17 @@
 | **TC-PAGE-04** | 条件输入填充 (FILL) | 传入输入框 `elementRef` 与 `value` 填充搜索词，配合后续点击提交，断言页面正文反映搜索词已注入。 | AC-INFRA-03<br>`getJobPageInputSchema (FILL)` |
 | **TC-PAGE-05** | 筛选状态切换 (SET_CHECKED) | 传入复选框 `elementRef` 与 `checked: true`，断言页面状态成功反映筛选状态已开启。 | AC-INFRA-03<br>`getJobPageInputSchema (SET_CHECKED)` |
 | **TC-PAGE-06** | 逆风安全接管 (NEED_TAKEOVER) | 遭遇 403 阻碍或滑块验证挑战时，驱动不得崩溃，必须精准结构化返回 `status: 'NEED_TAKEOVER'` 与对应阻碍类型。 | AC-INFRA-04<br>`getJobPageOutputSchema` |
+
+#### 3.1.2 岗位数据导出落盘 (exportJobs)
+
+| 用例编号 | 测试名称 | 被测规则与断言目标 | 契约对齐依据 |
+| :--- | :--- | :--- | :--- |
+| **TC-EXP-01** | CSV 标准导出与 UTF-8 BOM 生成 | 传入有效岗位数组，导出标准 CSV 文件，断言文件以 `\uFEFF` 开头防 Excel 中文乱码，首行为字段表头，数据行数完全对齐，出参结构合法。 | `ExportJobsInput` (format: 'csv')<br>`exportJobsOutputSchema (SUCCESS)` |
+| **TC-EXP-02** | 文本转义与 CSV 注入设防 | 岗位字段包含双引号 `"`、换行符 `\r\n`/`\n`、逗号 `,`、反斜杠 `\` 时，严格按 RFC 4180 双引号转义包裹，正文换行符统一替换为 `\n`，保证表格行列不被破坏。 | `rawDiscoveredJobSchema`<br>`exportJobsOutputSchema` |
+| **TC-EXP-03** | JSON 结构化格式落盘 | 传入 `format: 'json'`，导出合法格式化 JSON 文件，断言读盘反序列化后与入参的原始结构深度等价，出参 `format` 字段回执 `'json'`。 | `ExportJobsInput` (format: 'json')<br>`exportJobsOutputSchema (SUCCESS)` |
+| **TC-EXP-04** | 递归目录创建与文件落盘 | 目标 `exportDir` 或 `outputPath` 指向尚未创建的多层嵌套子目录时，实现自动递归 `mkdir({ recursive: true })` 并将文件保存至目标位置。 | `ExportJobsInput.exportDir`<br>`ExportJobsOutput.filePath` |
+| **TC-EXP-05** | 空岗位数组边界安全 | 传入 `jobs: []` 时，优雅落盘仅含表头的 CSV 文件或空 JSON 数组，出参返回 `count: 0`，严禁抛出除以零或下标越界崩溃。 | `exportJobsInputSchema`<br>`exportJobsOutputSchema.count` |
+| **TC-EXP-06** | 文件系统写入异常结构化回执 | 遭遇非法文件名（如包含禁止字符或路径遍历攻击）或无写权限的只读路径时，严禁抛出未捕获异常，必须精准结构化返回 `status: 'FAILED'` 与确定性 `error`。 | `exportJobsOutputSchema (FAILED)` |
 
 ### 3.2 真实招聘源实弹冒烟测试集 (`packages/infrastructure/test/smoke/`)
 
@@ -90,7 +115,7 @@
 ## 4. 测试工程实施规范 (Testing Implementation Rules)
 
 1. **同名实例化原则（Class-Interface Name Parity）**：
-   * 测试中实例化的被测类必须与契约声明的接口名**完全一致**（如 `driver = new JobSearchPort()`），严禁测试私有命名类。
+   * 测试中实例化的被测类必须与契约声明的接口名**完全一致**（如 `runtime = new AgentRuntime(...)`），严禁测试私有命名类。
 2. **闭环生命周期（Encapsulated Lifecycle）**：
    * 浏览器等系统级重资源的申请、复用与释放**统一由被测模块内部方法闭环管理**，测试用例 `afterAll` 或外部逻辑严禁调用外部 `close()`。
 3. **职责分离与红绿工作流（TDD Separation of Concerns）**：

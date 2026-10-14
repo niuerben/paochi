@@ -4,9 +4,7 @@ import {
   submissionAuthorizationSchema, submissionGateSchema, applicationSubmissionResultSchema,
   browserApplicationPolicy,
 } from '../src/infrastructure/automation/form.js';
-import {
-  browserApplicationToolSpecs, browserApplicationToolResultSchema, browserApplicationToolPolicy,
-} from '../src/agent/tools.js';
+
 import {
   structuredArtifactSchema, readyResumeSchema, readyMaterialSchema, formMaterialPolicy,
 } from '../src/career/materials.js';
@@ -88,15 +86,6 @@ describe('observed form, attachments and per-control outcomes', () => {
     expect(applicationFormSnapshotSchema.safeParse({ ...snapshot, fields: [snapshot.fields[0], snapshot.fields[0]] }).success).toBe(false);
     expect(applicationFormSnapshotSchema.safeParse({ ...snapshot, binding: { ...snapshot.binding, pageUrl: 'http://example.com' } }).success).toBe(false);
   });
-  it('requires file references and rejects malformed PDF metadata on upload', () => {
-    const source = material();
-    const input = { binding: binding(), formSnapshotId: crypto.randomUUID(), material: source,
-      fields: [], attachments: [{ attachmentId: crypto.randomUUID(), fieldRef: 'upload', file: file(source) }] };
-    expect(browserApplicationToolSpecs.fill_application_form.input.safeParse(input).success).toBe(true);
-    expect(browserApplicationToolSpecs.fill_application_form.input.safeParse({ ...input,
-      attachments: [{ ...input.attachments[0], file: { ...file(source), fileName: 'fake.txt' } }] }).success).toBe(false);
-    expect(browserApplicationToolSpecs.fill_application_form.input.safeParse({ ...input, attachments: [] }).success).toBe(false);
-  });
   it('keeps field success, validation failure and failed upload separate', () => {
     const result = { binding: binding(), formSnapshotId: crypto.randomUUID(), fields: [
       { fieldId: crypto.randomUUID(), status: 'FILLED', readback: '姓名' },
@@ -166,13 +155,6 @@ describe('submission receipts and candidate isolation', () => {
     expect(browserApplicationPolicy.interruptedSubmission).toBe('VERIFY_ONLY_NEVER_AUTOMATICALLY_CLICK_AGAIN');
     expect(browserApplicationPolicy.unknownResult).toBe('DO_NOT_MARK_APPLIED_OR_AUTOMATICALLY_RESUBMIT');
     expect(browserApplicationPolicy.duplicate).toBe('REPLAY_SAVED_RESULT_CONFLICT_ON_CHANGED_INPUT');
-  });
-  it('keeps candidates out of live tools and uses the existing failure shape', () => {
-    for (const name of Object.keys(browserApplicationToolSpecs)) expect(Object.keys(toolSpecs)).not.toContain(name);
-    expect(browserApplicationToolResultSchema('submit_application_form').safeParse({ ok: false,
-      error: { code: 'SUBMISSION_AUTHORIZATION_EXPIRED', message: '重新审阅' } }).success).toBe(true);
-    expect(browserApplicationToolPolicy.activation).toBe('NEXT_IMPLEMENTATION_STAGE_ONLY');
-    expect(browserApplicationToolPolicy.workflows).toEqual(['prepare-and-apply']);
   });
 });
 

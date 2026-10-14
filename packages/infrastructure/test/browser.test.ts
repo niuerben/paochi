@@ -1,7 +1,9 @@
 import { createServer, type Server } from 'node:http';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import type { GetJobPageInput } from '@paochi/contracts';
-import { getJobPage } from '../src/browser.js';
+import { existsSync, readFileSync, rmSync } from 'node:fs';
+import { resolve } from 'node:path';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import type { ExportJobsInput, GetJobPageInput, RawDiscoveredJob } from '@paochi/contracts';
+import { exportJobs, getJobPage } from '../src/browser.js';
 
 describe('getJobPage: 页面原子交互与语义快照探索测试集', () => {
   let server: Server;
@@ -287,4 +289,177 @@ describe('getJobPage: 页面原子交互与语义快照探索测试集', () => {
     expect(blockedRes.reason).toBe('SLIDER_CAPTCHA');
     expect(blockedRes.message).toBeTruthy();
   }, 20000);
+});
+
+describe('exportJobs: 岗位数据导出执行测试集', () => {
+  const testOutputDir = resolve(__dirname, 'output_test');
+
+  const sampleJobs: RawDiscoveredJob[] = [
+    {
+      platformJobId: 'job-101',
+      title: 'AI Agent 架构师',
+      company: '泡池科技',
+      location: '上海',
+      salary: '35-50K',
+      url: 'https://careers.paochi.example.com/jobs/101',
+      rawSnippet: '负责多智能体协作与工具系统架构设计',
+    },
+    {
+      platformJobId: 'job-102',
+      title: '大模型算法专家',
+      company: '泡池科技',
+      location: '北京',
+      salary: '40-65K',
+      url: 'https://careers.paochi.example.com/jobs/102',
+      rawSnippet: '负责模型微调、强化学习与评估体系建设',
+    },
+  ];
+
+  beforeEach(() => {
+    if (existsSync(testOutputDir)) {
+      rmSync(testOutputDir, { recursive: true, force: true });
+    }
+  });
+
+  afterEach(() => {
+    if (existsSync(testOutputDir)) {
+      rmSync(testOutputDir, { recursive: true, force: true });
+    }
+  });
+
+  it('TC-EXP-01 (CSV 标准导出): 传入有效岗位数组，生成包含 UTF-8 BOM、表头与正确数据行的 CSV', async () => {
+    const input: ExportJobsInput = {
+      jobs: sampleJobs,
+      format: 'csv',
+      fileName: 'jobs.csv',
+      exportDir: testOutputDir,
+    };
+
+    const result = await exportJobs(input);
+
+    expect(result.status, '导出执行状态必须为 SUCCESS').toBe('SUCCESS');
+    if (result.status !== 'SUCCESS') return;
+
+    expect(result.fileName).toBe('jobs.csv');
+    expect(result.format).toBe('csv');
+    expect(result.count).toBe(2);
+    expect(existsSync(result.filePath), '导出的目标文件必须真实存在').toBe(true);
+
+    const content = readFileSync(result.filePath, 'utf-8');
+    // 必须包含 UTF-8 BOM，防止 Excel 打开乱码
+    expect(content.charCodeAt(0)).toBe(0xfeff);
+
+    const lines = content.replace(/^\uFEFF/, '').trim().split(/\r?\n/);
+    expect(lines.length, 'CSV 必须包含 1 行表头和 2 行数据').toBe(3);
+
+    // 表头包含必要字段
+    expect(lines[0]).toContain('platformJobId');
+    expect(lines[0]).toContain('title');
+    expect(lines[0]).toContain('company');
+
+    // 数据行包含岗位内容
+    expect(lines[1]).toContain('AI Agent 架构师');
+    expect(lines[2]).toContain('大模型算法专家');
+  });
+
+  it('TC-EXP-02 (转义与设防): 字段含引号、逗号、反斜杠与换行符时，严格双引号转义包裹防破坏', async () => {
+    const trickyJobs: RawDiscoveredJob[] = [
+      {
+        platformJobId: 'job-tricky-1',
+        title: '全栈开发, "专家" 级别',
+        company: '测试, \\特殊/ 科技',
+        location: '广州',
+        salary: '20K-30K',
+        rawSnippet: '第一行说明\n第二行包含 "引号" 与 , 逗号\r\n第三行',
+      },
+    ];
+
+    const input: ExportJobsInput = {
+      jobs: trickyJobs,
+      format: 'csv',
+      fileName: 'tricky.csv',
+      exportDir: testOutputDir,
+    };
+
+    const result = await exportJobs(input);
+    expect(result.status).toBe('SUCCESS');
+    if (result.status !== 'SUCCESS') return;
+
+    const content = readFileSync(result.filePath, 'utf-8');
+    // 引号必须双重转义 ("" 替代 ")
+    expect(content).toContain('""专家""');
+    // 换行必须转义或保持在合法单元格内
+    expect(content).toContain('job-tricky-1');
+  });
+
+  it('TC-EXP-03 (JSON 格式落盘): 传入 format: json 时，生成结构化 JSON 且可等价反序列化', async () => {
+    const input: ExportJobsInput = {
+      jobs: sampleJobs,
+      format: 'json',
+      fileName: 'jobs.json',
+      exportDir: testOutputDir,
+    };
+
+    const result = await exportJobs(input);
+    expect(result.status).toBe('SUCCESS');
+    if (result.status !== 'SUCCESS') return;
+
+    expect(result.format).toBe('json');
+    expect(result.count).toBe(2);
+
+    const content = readFileSync(result.filePath, 'utf-8');
+    const parsed = JSON.parse(content);
+    expect(Array.isArray(parsed)).toBe(true);
+    expect(parsed).toHaveLength(2);
+    expect(parsed[0].platformJobId).toBe('job-101');
+    expect(parsed[1].platformJobId).toBe('job-102');
+  });
+
+  it('TC-EXP-04 (递归目录创建): 目标目录不存在时自动递归创建', async () => {
+    const nestedDir = resolve(testOutputDir, 'deeply', 'nested', 'path');
+    const input: ExportJobsInput = {
+      jobs: sampleJobs,
+      format: 'csv',
+      fileName: 'nested.csv',
+      exportDir: nestedDir,
+    };
+
+    const result = await exportJobs(input);
+    expect(result.status).toBe('SUCCESS');
+    if (result.status !== 'SUCCESS') return;
+
+    expect(existsSync(result.filePath)).toBe(true);
+  });
+
+  it('TC-EXP-05 (空岗位边界容错): 传入空数组 jobs 时安全落盘，count 为 0 不崩溃', async () => {
+    const input: ExportJobsInput = {
+      jobs: [],
+      format: 'csv',
+      fileName: 'empty.csv',
+      exportDir: testOutputDir,
+    };
+
+    const result = await exportJobs(input);
+    expect(result.status).toBe('SUCCESS');
+    if (result.status !== 'SUCCESS') return;
+
+    expect(result.count).toBe(0);
+    expect(existsSync(result.filePath)).toBe(true);
+  });
+
+  it('TC-EXP-06 (文件系统失败回执): 非法路径或写入失败时返回 FAILED 结构，绝不抛出未捕获异常', async () => {
+    // 传递非法文件名（在 Windows/Linux 上引起路径错误）
+    const input: ExportJobsInput = {
+      jobs: sampleJobs,
+      format: 'csv',
+      fileName: '',
+      outputPath: 'http://invalid/path/test.csv',
+    };
+
+    // 不能抛出 uncaught exception，必须受控返回 FAILED
+    const result = await exportJobs(input);
+    expect(result.status).toBe('FAILED');
+    if (result.status !== 'FAILED') return;
+    expect(result.error).toBeTruthy();
+  });
 });

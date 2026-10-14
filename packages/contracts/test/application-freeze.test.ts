@@ -8,7 +8,6 @@ import {
 import {
   submissionReviewCardSchema, submissionAuthorizationInteractionSchema, submissionInteractionOutputs,
 } from '../src/infrastructure/automation/interaction.js';
-import { browserApplicationToolSpecs } from '../src/agent/tools.js';
 import { toolSpecs } from '../src/agent/tools.js';
 import { intentSchema, newCardSchema } from '../src/infrastructure/automation/interaction.js';
 import { interactionOutputs } from '../src/system/api.js';
@@ -133,9 +132,6 @@ describe('browser entry and fresh observations', () => {
     const current = review();
     const snapshot = { id: current.formSnapshotId, binding: current.binding, observedAt,
       fields: [], attachments: [], access: 'AVAILABLE' };
-    expect(browserApplicationToolSpecs.open_application_form.input.safeParse({ preparationId: id(), jobId: id() }).success).toBe(true);
-    expect(browserApplicationToolSpecs.open_application_form.output.safeParse(snapshot).success).toBe(false);
-    expect(browserApplicationToolSpecs.open_application_form.output.safeParse({ ...snapshot, observationId: id() }).success).toBe(true);
     expect(applicationFormSnapshotSchema.safeParse(snapshot).success).toBe(true);
     expect(observedApplicationFormSchema.safeParse(snapshot).success).toBe(false);
     expect(Object.keys(toolSpecs)).not.toContain('open_application_form');

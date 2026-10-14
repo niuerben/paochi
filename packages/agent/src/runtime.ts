@@ -159,7 +159,7 @@ export class AgentRuntime {
       await this.save(run, checkpoint);
       const response = await this.deps.model.callModel({
         messages: checkpoint.messages,
-        tools: this.deps.tools?.getDefinitions(task.workflow),
+        tools: this.deps.tools?.getDefinitions(),
       });
       task = await this.guard(run);
       const calls = response.tool_calls ?? [];
@@ -228,7 +228,7 @@ export class AgentRuntime {
 
   private initialCheckpoint(task: Task, run: Run): Checkpoint {
     const now = new Date().toISOString();
-    const context = JSON.stringify({ workflow: task.workflow, reason: task.reason, payload: task.payload });
+    const context = JSON.stringify({ reason: task.reason, payload: task.payload });
     return checkpointSchema.parse({
       id: randomUUID(), version: 1, createdAt: now, updatedAt: now,
       taskId: task.id, runId: run.id,

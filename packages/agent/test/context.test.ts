@@ -44,7 +44,6 @@ describe('Context: 字符串超限裁剪与保真测试集 (AC-RUNTIME-13)', () 
   const baseTask: Task = taskSchema.parse({
     ...meta(),
     sessionId: baseSession.id,
-    workflow: 'scan-opportunities',
     subject: { kind: 'conversation', id: crypto.randomUUID(), version: 0 },
     reason: '岗位机会评估',
     payload: {},

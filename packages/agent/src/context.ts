@@ -8,12 +8,9 @@ import {
 export function buildContext(input: ContextInput): ContextOutput {
   const data = contextInputSchema.parse(input);
   const limit = 26_000;
-  const instructions = {
-    'scan-opportunities': '依据求职画像和有效证据评估岗位匹配度、准备度与材料缺项。',
-    'prepare-and-apply': '依据求职画像和有效证据准备申请材料，并按任务目标推进投递。',
-  };
+  const defaultInstruction = '依据求职画像和有效证据准备材料并推进任务目标。';
   const snapshot = {
-    instruction: instructions[data.task.workflow],
+    instruction: data.task.reason || defaultInstruction,
     task: data.task,
     currentReferences: {
       profileId: data.profile.id,

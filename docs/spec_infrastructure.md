@@ -5,7 +5,7 @@
 * **物理位置**：`packages/infrastructure/`
 * **定位**：全系统的**层3外设适配器**。
 * **核心职责**：
-  * 实现 `@paochi/contracts` 声明的所有基础设施抽象端口（`RuntimeStorePort`、`ModelPort`、`JobSearchPort` 等）。
+  * 实现 `@paochi/contracts` 声明的所有基础设施抽象端口（`RuntimeStorePort`、`ModelPort` 等）与独立驱动函数（`getJobPage`、`exportJobs` 等）。
   * 封装所有具体的底层第三方驱动（SQLite、TanStack AI、Playwright 浏览器自动化、外部招聘网站 API）。
 
 ---

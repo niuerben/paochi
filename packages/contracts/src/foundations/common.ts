@@ -7,7 +7,6 @@ export const base = z.object({
   createdAt: date,
   updatedAt: date,
 });
-export const workflow = z.enum(['scan-opportunities', 'prepare-and-apply']);
 export const scope = z.enum(['SUBJECT', 'JOB_SEARCH', 'LONG_TERM']);
 export const subject = z.object({
   kind: z.enum(['profile', 'job', 'opportunity', 'preparation', 'application', 'offer', 'conversation']),
