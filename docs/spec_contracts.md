@@ -36,15 +36,16 @@ packages/contracts/src/
 | **工具注册** | `ToolRegistryPort` | `workflow`, `call`, `task` | `execute` 结果 | 工具注册与执行端口契约 (`agent/tools.ts`) |
 | **存储接口** | `RuntimeStorePort` | 10 个确定方法 | - | 承接 Task/Run/Checkpoint/ToolExecution 持久化 |
 | **快照接口** | `SnapshotStorePort` | 4 个确定方法 | - | 提供画像/证据/会话/消息业务数据快照 |
-| **浏览器搜索** | `JobSearchPort` | `JobSearchInput` / `NetworkInterceptionInput` | `JobSearchOutput` / `NetworkInterceptionOutput` | 岗位搜索与网络窃听外部端口契约 (`infrastructure/browser.ts`) |
+| **浏览器交互函数** | `getJobPage` | `GetJobPageInput` | `GetJobPageOutput` | 页面原子交互与语义快照探索唯一契约函数 (供 Agent Tool 直接接通) (`infrastructure/browser.ts`) |
+| **浏览器搜索端口** | `JobSearchPort` | `JobSearchInput` | `JobSearchOutput` | 岗位复合搜索外部端口契约 (`searchJobs`) (`infrastructure/browser.ts`) |
 
 ---
 
 ## 4. 全局设计规范与质量约束
 
 1. **命名一致性（Schema 命名法则）**：
-   * **函数与接口入参 Schema 一律使用 `InputSchema` 后缀**（对应类型为 `Input` 后缀），如 `jobSearchInputSchema` / `JobSearchInput`、`networkInterceptionInputSchema` / `NetworkInterceptionInput`、`contextInputSchema` / `ContextInput`；
-   * **函数与接口出参 Schema 一律使用 `OutputSchema` 后缀**（对应类型为 `Output` 后缀），如 `jobSearchOutputSchema` / `JobSearchOutput`、`networkInterceptionOutputSchema` / `NetworkInterceptionOutput`、`contextOutputSchema` / `ContextOutput`；
+   * **函数与接口入参 Schema 一律使用 `InputSchema` 后缀**（对应类型为 `Input` 后缀），如 `jobSearchInputSchema` / `JobSearchInput`、`getJobPageInputSchema` / `GetJobPageInput`、`contextInputSchema` / `ContextInput`；
+   * **函数与接口出参 Schema 一律使用 `OutputSchema` 后缀**（对应类型为 `Output` 后缀），如 `jobSearchOutputSchema` / `JobSearchOutput`、`getJobPageOutputSchema` / `GetJobPageOutput`、`contextOutputSchema` / `ContextOutput`；
    * 杜绝使用 `ParamsSchema`、`ResultSchema`、`ArgsSchema` 等混淆别名。
 2. **统一出口**：外部模块统一通过 `import { ... } from '@paochi/contracts'` 引用，严禁跨模块深层相对路径。
 3. **入参设防**：所有文本字段强制 `.trim()` 并设长度上下限；外部 URL 强制校验 HTTPS。

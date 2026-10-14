@@ -1,88 +1,85 @@
 import { createServer, type Server } from 'node:http';
-import { chromium } from 'playwright-core';
-import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
-import type { NetworkInterceptionInput } from '@paochi/contracts';
-import { JobSearchPort } from '../src/browser.js';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import type { GetJobPageInput } from '@paochi/contracts';
+import { getJobPage } from '../src/browser.js';
 
-describe('JobSearchPort: 浏览器网络请求窃听与接管测试集 (四大守门人)', () => {
-  let driver: JobSearchPort;
+describe('getJobPage: 页面原子交互与语义快照探索测试集', () => {
   let server: Server;
   let serverPort: number;
   let baseUrl: string;
 
   beforeAll(async () => {
-    // 启动本地受控 HTTP 靶场服务，模拟各类 SPA 页面与 API 行为
+    // 本地 HTTP 靶场服务，提供典型招聘官网交互形态（Tabs切换、搜索输入、条件筛选、安全挑战）
     await new Promise<void>((resolve) => {
       server = createServer((req, res) => {
         const url = new URL(req.url || '/', `http://localhost:${serverPort}`);
 
-        // 1. 顺风局页面：静态 HTML 挂载 SPA，随后拉取 /api/jobs/list
-        if (url.pathname === '/spa-standard') {
-          res.writeHead(200, { 'Content-Type': 'text/html' });
-          res.end(`
-            <!DOCTYPE html>
-            <html>
-              <head><title>SPA Standard</title></head>
-              <body>
-                <div id="app">Loading SPA...</div>
-                <script>
-                  setTimeout(() => {
-                    fetch('/api/jobs/list', {
-                      method: 'GET',
-                      headers: { 'Accept': 'application/json' }
-                    })
-                    .then(r => r.json())
-                    .then(data => {
-                      document.getElementById('app').innerText = 'Loaded: ' + data.jobs.length;
-                    });
-                  }, 150);
-                </script>
-              </body>
-            </html>
-          `);
-          return;
-        }
-
-        // 顺风局目标 API：/api/jobs/list
-        if (url.pathname === '/api/jobs/list') {
-          res.writeHead(200, { 'Content-Type': 'application/json' });
-          res.end(JSON.stringify({
-            code: 0,
-            jobs: [
-              { id: 'job-1', title: '全栈工程师', salary: '25-35K', company: '泡池科技' },
-              { id: 'job-2', title: '大模型应用架构师', salary: '40-60K', company: '泡池智能' }
-            ]
-          }));
-          return;
-        }
-
-        // 2. 翻山局页面：仅在用户触发向下滚动时才发起 /api/jobs/page2
-        if (url.pathname === '/spa-scroll') {
-          res.writeHead(200, { 'Content-Type': 'text/html' });
+        // 1. 招聘官网首页：带有导航、Tab、输入框与筛选框
+        if (url.pathname === '/portal') {
+          res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
           res.end(`
             <!DOCTYPE html>
             <html>
               <head>
-                <title>SPA Scroll</title>
-                <style>
-                  body { height: 2500px; margin: 0; padding: 20px; }
-                  #footer { margin-top: 2200px; }
-                </style>
+                <title>泡池未来科技 - 校园招聘</title>
               </head>
               <body>
-                <div>顶部首屏内容</div>
-                <div id="footer">底部内容</div>
+                <header>
+                  <nav>
+                    <a href="/portal">首页</a>
+                    <a href="/portal?tab=campus" class="tab-item active" id="tab-campus">应届生招聘</a>
+                    <a href="/portal?tab=intern" class="tab-item" id="tab-intern">实习生招聘</a>
+                  </nav>
+                </header>
+
+                <main>
+                  <section class="search-bar">
+                    <input type="text" id="keyword-input" placeholder="输入岗位或关键词" />
+                    <button id="search-btn">搜索职位</button>
+                  </section>
+
+                  <section class="filters">
+                    <label>
+                      <input type="checkbox" id="remote-check" /> 仅看支持远程办公
+                    </label>
+                  </section>
+
+                  <section id="job-list">
+                    <h2>在招岗位 (共 2 条)</h2>
+                    <div class="job-card" id="job-1">
+                      <h3>AI Agent 核心研发工程师</h3>
+                      <p>工作地点：上海 · 经验要求：在校/应届 · 薪资：25-40K</p>
+                      <a href="/jobs/1" id="detail-job-1">查看详情</a>
+                    </div>
+                    <div class="job-card" id="job-2">
+                      <h3>大模型数据算法专家</h3>
+                      <p>工作地点：北京 · 经验要求：应届硕博 · 薪资：35-55K</p>
+                      <a href="/jobs/2" id="detail-job-2">查看详情</a>
+                    </div>
+                  </section>
+
+                  <div id="dynamic-status" style="margin-top:20px;">当前状态：就绪</div>
+                </main>
+
                 <script>
-                  let requested = false;
-                  window.addEventListener('scroll', () => {
-                    if (!requested && (window.innerHeight + window.scrollY) >= 1500) {
-                      requested = true;
-                      fetch('/api/jobs/page2', { method: 'POST', body: JSON.stringify({ page: 2 }) })
-                        .then(r => r.json())
-                        .then(data => {
-                          document.getElementById('footer').innerText = 'Page2 Loaded';
-                        });
-                    }
+                  // 模拟前端点击实习生 Tab 后的动态交互变化
+                  document.getElementById('tab-intern').addEventListener('click', (e) => {
+                    e.preventDefault();
+                    document.getElementById('tab-campus').classList.remove('active');
+                    document.getElementById('tab-intern').classList.add('active');
+                    document.getElementById('dynamic-status').innerText = '当前展示：实习生岗位列表 (共 1 条)';
+                    document.getElementById('job-list').innerHTML = '<h2>在招岗位 (共 1 条)</h2><div class="job-card" id="job-intern-1"><h3>Agent 架构实习生 (2027届)</h3><p>工作地点：深圳</p></div>';
+                  });
+
+                  // 模拟搜索框输入与点击
+                  document.getElementById('search-btn').addEventListener('click', () => {
+                    const kw = document.getElementById('keyword-input').value;
+                    document.getElementById('dynamic-status').innerText = '搜索关键词已触发: ' + kw;
+                  });
+
+                  // 模拟 Checkbox 勾选
+                  document.getElementById('remote-check').addEventListener('change', (e) => {
+                    document.getElementById('dynamic-status').innerText = '远程筛选状态: ' + (e.target.checked ? '已开启' : '已关闭');
                   });
                 </script>
               </body>
@@ -91,47 +88,22 @@ describe('JobSearchPort: 浏览器网络请求窃听与接管测试集 (四大�
           return;
         }
 
-        // 翻山局滚动触发 API：/api/jobs/page2
-        if (url.pathname === '/api/jobs/page2') {
-          res.writeHead(200, { 'Content-Type': 'application/json' });
-          res.end(JSON.stringify({
-            page: 2,
-            records: [{ id: 'job-scroll-99', title: '滚动加载的岗位' }]
-          }));
-          return;
-        }
-
-        // 3. 逆风局页面：遭遇扫码登录或安全滑块挑战
-        if (url.pathname === '/spa-blocked-qr') {
-          res.writeHead(200, { 'Content-Type': 'text/html' });
+        // 2. 安全挑战页面：触发风控拦截
+        if (url.pathname === '/blocked-challenge') {
+          res.writeHead(403, { 'Content-Type': 'text/html; charset=utf-8' });
           res.end(`
             <!DOCTYPE html>
             <html>
-              <head><title>Login Required</title></head>
+              <head><title>访问受限 - 安全验证</title></head>
               <body>
-                <div id="qr-modal">请使用微信或手机 App 扫码登录</div>
-                <script>
-                  fetch('/api/security/challenge', { method: 'POST' })
-                    .then(r => r.json());
-                </script>
+                <div>请拖动下方滑块完成安全验证以继续访问</div>
+                <div id="captcha">SLIDER_CAPTCHA</div>
               </body>
             </html>
           `);
           return;
         }
 
-        // 逆风局被拦截响应：返回明确的风控阻碍或 403 / 扫码标记
-        if (url.pathname === '/api/security/challenge') {
-          res.writeHead(403, { 'Content-Type': 'application/json' });
-          res.end(JSON.stringify({
-            code: 403,
-            error: 'QR_LOGIN_REQUIRED',
-            takeoverUrl: 'https://security.example.com/login/qrcode'
-          }));
-          return;
-        }
-
-        // 默认兜底
         res.writeHead(404);
         res.end();
       });
@@ -143,196 +115,176 @@ describe('JobSearchPort: 浏览器网络请求窃听与接管测试集 (四大�
         resolve();
       });
     });
-
-    // 实例化被测模块：类名严格与接口保持同名 JobSearchPort
-    driver = new JobSearchPort();
   });
 
   afterAll(async () => {
-    // 浏览器资源的关闭完全由模块函数内部保证，外部测试仅需关闭本地 HTTP 靶场服务
+    // 关闭本地受控 HTTP 靶场服务
     await new Promise<void>((resolve) => server.close(() => resolve()));
   });
 
-  it('TC-INTERCEPT-01 (守门人 1·顺风局): 能自主拉起浏览器并在 SPA 导航中窃听目标 API 载荷', async () => {
-    const input: NetworkInterceptionInput = {
-      targetUrl: `${baseUrl}/spa-standard`,
-      urlPattern: 'api/jobs/list',
-      method: 'GET',
+  it('TC-PAGE-01 (原子导航与观察): 能执行 OPEN 动作并返回标准轻量语义快照', async () => {
+    const input: GetJobPageInput = {
+      action: 'OPEN',
+      url: `${baseUrl}/portal`,
       timeoutMs: 15000,
-      postExtractAction: 'WAIT_ONLY',
-      headless: true,
-      channel: 'chrome',
     };
 
-    const result = await driver.interceptNetworkJobs(input);
+    const result = await getJobPage(input);
 
-    // 坚硬断言：绝不使用 if 掩盖失败
-    expect(result.status, '窃听状态必须为 SUCCESS').toBe('SUCCESS');
+
+    expect(result.status, '打开页面必须返回 SUCCESS').toBe('SUCCESS');
     if (result.status !== 'SUCCESS') return;
 
-    expect(result.httpStatus).toBe(200);
-    expect(result.interceptedUrl).toContain('/api/jobs/list');
-    const payload = result.payload as { code: number; jobs: Array<{ id: string; title: string }> };
-    expect(payload.code).toBe(0);
-    expect(payload.jobs).toHaveLength(2);
-    expect(payload.jobs[0].title).toBe('全栈工程师');
+    // 凭证与页面状态核验
+    expect(result.pageRef, '必须分配有效的 pageRef 页面句柄').toBeTruthy();
+    expect(result.title).toContain('校园招聘');
+    expect(result.url).toContain('/portal');
+
+    // 正文语义与元素列表核验
+    expect(result.text).toContain('泡池未来科技');
+    expect(result.text).toContain('AI Agent 核心研发工程师');
+    expect(result.elements.length, '必须提取出页面可交互元素列表').toBeGreaterThan(0);
+
+    // 查找特定可交互元素（如“实习生招聘”Tab 和搜索按钮）
+    const internTab = result.elements.find((el) => el.label.includes('实习生招聘'));
+    expect(internTab, '必须识别出实习生招聘 Tab').toBeDefined();
+    expect(internTab!.elementRef).toBeTruthy();
+    expect(internTab!.enabled).toBe(true);
   }, 20000);
 
-  it('TC-INTERCEPT-02 (守门人 2·翻山局): 针对懒加载页面，能执行向下滚动并成功激发出目标响应', async () => {
-    const input: NetworkInterceptionInput = {
-      targetUrl: `${baseUrl}/spa-scroll`,
-      urlPattern: 'api/jobs/page2',
-      method: 'POST',
+  it('TC-PAGE-02 (被动感知): 能够通过 OBSERVE 动作在同一页面句柄上获取最新状态', async () => {
+    // 1. 先开门
+    const openRes = await getJobPage({
+      action: 'OPEN',
+      url: `${baseUrl}/portal`,
       timeoutMs: 15000,
-      postExtractAction: 'SCROLL_DOWN',
-      headless: true,
-      channel: 'chrome',
-    };
+    });
+    expect(openRes.status).toBe('SUCCESS');
+    if (openRes.status !== 'SUCCESS') return;
 
-    const result = await driver.interceptNetworkJobs(input);
-
-    expect(result.status, '滚动触发后窃听状态必须为 SUCCESS').toBe('SUCCESS');
-    if (result.status !== 'SUCCESS') return;
-
-    expect(result.httpStatus).toBe(200);
-    expect(result.interceptedUrl).toContain('/api/jobs/page2');
-    const payload = result.payload as { page: number; records: Array<{ id: string; title: string }> };
-    expect(payload.page).toBe(2);
-    expect(payload.records[0].id).toBe('job-scroll-99');
-  }, 20000);
-
-  it('TC-INTERCEPT-03 (守门人 3·逆风局): 遭遇安全挑战、403 或扫码阻碍时，主动报告 NEED_TAKEOVER', async () => {
-    const input: NetworkInterceptionInput = {
-      targetUrl: `${baseUrl}/spa-blocked-qr`,
-      urlPattern: 'security/challenge',
-      method: 'POST',
-      timeoutMs: 15000,
-      postExtractAction: 'WAIT_ONLY',
-      headless: true,
-      channel: 'chrome',
-    };
-
-    const result = await driver.interceptNetworkJobs(input);
-
-    // 驱动不得抛出未捕获异常，必须映射为 NEED_TAKEOVER
-    expect(result.status, '遇到风控与扫码时必须上报 NEED_TAKEOVER').toBe('NEED_TAKEOVER');
-    if (result.status !== 'NEED_TAKEOVER') return;
-
-    expect(result.reason).toBe('QR_LOGIN_REQUIRED');
-    expect(result.message).toBeTruthy();
-    expect(result.takeoverUrl).toContain('security.example.com');
-  }, 20000);
-
-  it('TC-INTERCEPT-04 (守门人 4·耐力局): 目标接口未触发时，在指定超时内安全熔断，返回 TIMED_OUT', async () => {
-    const input: NetworkInterceptionInput = {
-      targetUrl: `${baseUrl}/spa-standard`,
-      urlPattern: 'api/non-existent-endpoint', // 页面绝不会发起的幽灵接口
-      method: 'GET',
-      timeoutMs: 1500, // 设定 1.5 秒快速熔断
-      postExtractAction: 'WAIT_ONLY',
-      headless: true,
-      channel: 'chrome',
-    };
-
-    const result = await driver.interceptNetworkJobs(input);
-
-    expect(result.status, '超时后必须返回 TIMED_OUT 且不挂起进程').toBe('TIMED_OUT');
-    if (result.status !== 'TIMED_OUT') return;
-
-    expect(result.error).toBeTruthy();
-  }, 10000);
-
-  it('TC-INTERCEPT-05 (会话隔离守门人): 连续多次调用时，各 Page 生命周期独立，旧监听器不得串扰', async () => {
-    // 连续两次针对不同页面的调用，验证不会因为复用同一 Page 导致事件监听泄漏
-    const firstCall: NetworkInterceptionInput = {
-      targetUrl: `${baseUrl}/spa-standard`,
-      urlPattern: 'api/jobs/list',
-      method: 'GET',
-      timeoutMs: 10000,
-      postExtractAction: 'WAIT_ONLY',
-      headless: true,
-      channel: 'chrome',
-    };
-
-    const secondCall: NetworkInterceptionInput = {
-      targetUrl: `${baseUrl}/spa-standard`,
-      urlPattern: 'api/jobs/list',
-      method: 'GET',
-      timeoutMs: 10000,
-      postExtractAction: 'WAIT_ONLY',
-      headless: true,
-      channel: 'chrome',
-    };
-
-    const res1 = await driver.interceptNetworkJobs(firstCall);
-    const res2 = await driver.interceptNetworkJobs(secondCall);
-
-    expect(res1.status).toBe('SUCCESS');
-    expect(res2.status).toBe('SUCCESS');
-  }, 25000);
-
-  it('TC-INTERCEPT-06 (生命周期自闭环守门人): 无论调用成功还是超时，底层浏览器或上下文资源必须在内部被可靠释放', async () => {
-    // 监听 chromium.launch 与 chromium.launchPersistentContext 返回的资源关闭动作
-    // 无论源码使用 Browser 还是 PersistentContext，均必须在方法执行结束或熔断时自闭环释放
-    const originalLaunch = chromium.launch.bind(chromium);
-    const originalLaunchPersistentContext = chromium.launchPersistentContext.bind(chromium);
-    let capturedCloseCallCount = 0;
-
-    const launchSpy = vi.spyOn(chromium, 'launch').mockImplementation(async (options) => {
-      const browser = await originalLaunch(options);
-      const originalBrowserClose = browser.close.bind(browser);
-      vi.spyOn(browser, 'close').mockImplementation(async () => {
-        capturedCloseCallCount += 1;
-        return originalBrowserClose();
-      });
-      return browser;
+    // 2. 在相同 pageRef 上执行 OBSERVE
+    const observeRes = await getJobPage({
+      action: 'OBSERVE',
+      pageRef: openRes.pageRef,
     });
 
-    const persistentSpy = vi.spyOn(chromium, 'launchPersistentContext').mockImplementation(async (userDataDir, options) => {
-      const context = await originalLaunchPersistentContext(userDataDir, options);
-      const originalContextClose = context.close.bind(context);
-      vi.spyOn(context, 'close').mockImplementation(async () => {
-        capturedCloseCallCount += 1;
-        return originalContextClose();
-      });
-      return context;
+    expect(observeRes.status).toBe('SUCCESS');
+    if (observeRes.status !== 'SUCCESS') return;
+
+    expect(observeRes.pageRef).toBe(openRes.pageRef);
+    expect(observeRes.title).toBe(openRes.title);
+    expect(observeRes.elements.length).toBe(openRes.elements.length);
+  }, 20000);
+
+  it('TC-PAGE-03 (推进探索): 能够执行 CLICK 动作切换 Tab 并反映内容更新', async () => {
+    // 1. 打开页面
+    const openRes = await getJobPage({
+      action: 'OPEN',
+      url: `${baseUrl}/portal`,
+      timeoutMs: 15000,
+    });
+    expect(openRes.status).toBe('SUCCESS');
+    if (openRes.status !== 'SUCCESS') return;
+
+    // 2. 找到“实习生招聘”元素的 elementRef
+    const internElement = openRes.elements.find((el) => el.label.includes('实习生招聘'));
+    expect(internElement, '页面中必须存在实习生招聘元素').toBeDefined();
+
+    // 3. 执行 CLICK 动作
+    const clickRes = await getJobPage({
+      action: 'CLICK',
+      pageRef: openRes.pageRef,
+      elementRef: internElement!.elementRef,
     });
 
-    try {
-      // 1. 验证常规调用完成后的资源释放
-      const normalInput: NetworkInterceptionInput = {
-        targetUrl: `${baseUrl}/spa-standard`,
-        urlPattern: 'api/jobs/list',
-        method: 'GET',
-        timeoutMs: 10000,
-        postExtractAction: 'WAIT_ONLY',
-        headless: true,
-        channel: 'chrome',
-      };
-      const res = await driver.interceptNetworkJobs(normalInput);
-      expect(res.status).toBe('SUCCESS');
-      expect(capturedCloseCallCount, '正常执行结束后必须在内部调用 close() 释放浏览器资源').toBeGreaterThanOrEqual(1);
+    expect(clickRes.status).toBe('SUCCESS');
+    if (clickRes.status !== 'SUCCESS') return;
 
-      // 2. 验证异常/超时熔断分支的资源释放
-      const prevCloseCount = capturedCloseCallCount;
-      const timeoutInput: NetworkInterceptionInput = {
-        targetUrl: `${baseUrl}/spa-standard`,
-        urlPattern: 'api/ghost-endpoint',
-        method: 'GET',
-        timeoutMs: 1200,
-        postExtractAction: 'WAIT_ONLY',
-        headless: true,
-        channel: 'chrome',
-      };
-      const timeoutRes = await driver.interceptNetworkJobs(timeoutInput);
-      expect(timeoutRes.status).toBe('TIMED_OUT');
-      expect(
-        capturedCloseCallCount,
-        '超时熔断后亦必须在 finally 中主动调用 close() 释放资源'
-      ).toBeGreaterThan(prevCloseCount);
-    } finally {
-      launchSpy.mockRestore();
-      persistentSpy.mockRestore();
-    }
-  }, 30000);
+    // 断言点击后页面内容已动态刷新为实习生相关列表
+    expect(clickRes.text).toContain('实习生岗位列表');
+    expect(clickRes.text).toContain('Agent 架构实习生');
+  }, 20000);
+
+  it('TC-PAGE-04 (条件输入): 能够执行 FILL 动作向搜索框填充关键词', async () => {
+    const openRes = await getJobPage({
+      action: 'OPEN',
+      url: `${baseUrl}/portal`,
+      timeoutMs: 15000,
+    });
+    expect(openRes.status).toBe('SUCCESS');
+    if (openRes.status !== 'SUCCESS') return;
+
+    // 找到输入框
+    const inputElement = openRes.elements.find(
+      (el) => el.role === 'textbox' || el.label.includes('关键词')
+    );
+    expect(inputElement, '必须定位到搜索输入框').toBeDefined();
+
+    // 执行 FILL 填充关键词
+    const fillRes = await getJobPage({
+      action: 'FILL',
+      pageRef: openRes.pageRef,
+      elementRef: inputElement!.elementRef,
+      value: '大模型 Agent',
+    });
+
+    expect(fillRes.status).toBe('SUCCESS');
+    if (fillRes.status !== 'SUCCESS') return;
+
+    // 点击搜索按钮触发事件
+    const searchBtn = fillRes.elements.find((el) => el.label.includes('搜索职位'));
+    expect(searchBtn).toBeDefined();
+
+    const afterSearchRes = await getJobPage({
+      action: 'CLICK',
+      pageRef: fillRes.pageRef,
+      elementRef: searchBtn!.elementRef,
+    });
+
+    expect(afterSearchRes.status).toBe('SUCCESS');
+    if (afterSearchRes.status !== 'SUCCESS') return;
+    expect(afterSearchRes.text).toContain('搜索关键词已触发: 大模型 Agent');
+  }, 20000);
+
+  it('TC-PAGE-05 (状态切换): 能够执行 SET_CHECKED 动作改变复选框勾选状态', async () => {
+    const openRes = await getJobPage({
+      action: 'OPEN',
+      url: `${baseUrl}/portal`,
+      timeoutMs: 15000,
+    });
+    expect(openRes.status).toBe('SUCCESS');
+    if (openRes.status !== 'SUCCESS') return;
+
+    // 找到复选框
+    const checkboxElement = openRes.elements.find(
+      (el) => el.role === 'checkbox' || el.label.includes('远程办公')
+    );
+    expect(checkboxElement, '必须定位到复选框').toBeDefined();
+
+    // 切换为选中
+    const checkedRes = await getJobPage({
+      action: 'SET_CHECKED',
+      pageRef: openRes.pageRef,
+      elementRef: checkboxElement!.elementRef,
+      checked: true,
+    });
+
+    expect(checkedRes.status).toBe('SUCCESS');
+    if (checkedRes.status !== 'SUCCESS') return;
+    expect(checkedRes.text).toContain('远程筛选状态: 已开启');
+  }, 20000);
+
+  it('TC-PAGE-06 (逆风接管): 遇到安全滑块挑战或403阻碍时，主动返回 NEED_TAKEOVER', async () => {
+    const blockedRes = await getJobPage({
+      action: 'OPEN',
+      url: `${baseUrl}/blocked-challenge`,
+      timeoutMs: 15000,
+    });
+
+    expect(blockedRes.status, '遇到滑块拦截时必须返回 NEED_TAKEOVER').toBe('NEED_TAKEOVER');
+    if (blockedRes.status !== 'NEED_TAKEOVER') return;
+
+    expect(blockedRes.reason).toBe('SLIDER_CAPTCHA');
+    expect(blockedRes.message).toBeTruthy();
+  }, 20000);
 });

@@ -50,35 +50,68 @@ export const jobSearchOutputSchema = z.discriminatedUnion('status', [
 export type JobSearchOutput = z.infer<typeof jobSearchOutputSchema>;
 
 /**
- * 网络请求窃听入参契约
- * 监听目标 URL 导航或交互过程中匹配的 XHR/Fetch 请求
+ * 岗位页面交互与探索入参契约 (getJobPageInputSchema)
+ * 采用可辨识联合，支持 OPEN、OBSERVE、CLICK、FILL、SET_CHECKED 五类原子动作
  */
-export const networkInterceptionInputSchema = z.object({
-  targetUrl: applicationUrlSchema,
-  urlPattern: z.string().min(1), // 正则或路径关键字，如 '/api/post/list' 或 '/wapi/zpgeek/job/list.json'
-  method: z.enum(['GET', 'POST']).default('GET'),
-  timeoutMs: z.number().int().min(1000).max(60000).default(15000),
-  postExtractAction: z.enum(['WAIT_ONLY', 'SCROLL_DOWN']).default('WAIT_ONLY'),
-  headless: z.boolean().default(true),
-  channel: z.enum(['chrome', 'msedge', 'chromium']).default('chrome'),
-});
-export type NetworkInterceptionInput = z.infer<typeof networkInterceptionInputSchema>;
+export const getJobPageInputSchema = z.discriminatedUnion('action', [
+  z.object({
+    action: z.literal('OPEN'),
+    url: applicationUrlSchema,
+    timeoutMs: z.number().int().min(1000).max(300000).default(30000),
+  }),
+  z.object({
+    action: z.literal('OBSERVE'),
+    pageRef: z.string().min(1),
+  }),
+  z.object({
+    action: z.literal('CLICK'),
+    pageRef: z.string().min(1),
+    elementRef: z.string().min(1),
+  }),
+  z.object({
+    action: z.literal('FILL'),
+    pageRef: z.string().min(1),
+    elementRef: z.string().min(1),
+    value: z.string(),
+  }),
+  z.object({
+    action: z.literal('SET_CHECKED'),
+    pageRef: z.string().min(1),
+    elementRef: z.string().min(1),
+    checked: z.boolean(),
+  }),
+]);
+export type GetJobPageInput = z.infer<typeof getJobPageInputSchema>;
 
 /**
- * 网络窃听提取结果契约
+ * 岗位页面交互与探索出参契约 (getJobPageOutputSchema)
  */
-export const networkInterceptionOutputSchema = z.discriminatedUnion('status', [
+export const getJobPageOutputSchema = z.discriminatedUnion('status', [
   z.object({
     status: z.literal('SUCCESS'),
-    interceptedUrl: z.string().url(),
-    httpStatus: z.number().int(),
-    payload: z.unknown(), // 捕获到的原始结构化响应体 (JSON)
+    pageRef: z.string().min(1),
+    url: applicationUrlSchema,
+    title: z.string(),
+    elements: z.array(
+      z.object({
+        elementRef: z.string().min(1),
+        role: z.string().min(1),
+        label: z.string(),
+        group: z.enum(['navigation', 'filter', 'job_item', 'content']).optional(), // 清晰的自然业务分组
+        enabled: z.boolean(),
+        value: z.string().optional(),
+        checked: z.boolean().optional(),
+        href: applicationUrlSchema.optional(), // 只有实际存在时才返回
+      })
+    ),
+    text: z.string(), // 必要的页面正文、列表和提示文本摘要
+    truncated: z.boolean(),
   }),
   z.object({
     status: z.literal('NEED_TAKEOVER'),
     reason: z.enum(['QR_LOGIN_REQUIRED', 'SLIDER_CAPTCHA', 'SMS_VERIFICATION', 'SECURITY_CHECK']),
     message: z.string(),
-    takeoverUrl: z.string().optional(),
+    takeoverUrl: applicationUrlSchema.optional(),
   }),
   z.object({
     status: z.literal('TIMED_OUT'),
@@ -89,7 +122,12 @@ export const networkInterceptionOutputSchema = z.discriminatedUnion('status', [
     error: z.string(),
   }),
 ]);
-export type NetworkInterceptionOutput = z.infer<typeof networkInterceptionOutputSchema>;
+export type GetJobPageOutput = z.infer<typeof getJobPageOutputSchema>;
+
+/**
+ * getJobPage 唯一函数签名契约 (方便 Tool Registry 与 Agent 工具调用直接接通，零别名)
+ */
+export type getJobPage = (input: GetJobPageInput) => Promise<GetJobPageOutput>;
 
 /**
  * 浏览器岗位搜索端口契约 (JobSearchPort)
@@ -98,8 +136,5 @@ export type NetworkInterceptionOutput = z.infer<typeof networkInterceptionOutput
 export interface JobSearchPort {
   /** 高层复合搜索接口 */
   searchJobs(input: JobSearchInput): Promise<JobSearchOutput>;
-
-  /** 底层网络请求窃听外部函数：在加载或交互 SPA 页面时精确截获目标 API 的结构化响应 */
-  interceptNetworkJobs(input: NetworkInterceptionInput): Promise<NetworkInterceptionOutput>;
 }
 

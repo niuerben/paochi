@@ -50,7 +50,7 @@ export type Run = z.infer<typeof runSchema>;
  * 专属于 Checkpoint 运行态与 Function Call 协议交互，系统无独立仓储
  */
 export const modelMessageSchema = z.object({
-  role: z.enum(['user', 'assistant', 'tool']),
+  role: z.enum(['system', 'user', 'assistant', 'tool']),
   content: z.string().nullable(),
   tool_calls: z
     .array(

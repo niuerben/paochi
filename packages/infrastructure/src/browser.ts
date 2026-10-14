@@ -1,4 +1,6 @@
 import { chromium, type Browser, type BrowserContext, type Page, type Response } from 'playwright-core';
+import { mkdir, writeFile } from 'node:fs/promises';
+import { basename, resolve } from 'node:path';
 import {
   networkInterceptionInputSchema,
   networkInterceptionOutputSchema,
@@ -7,6 +9,40 @@ import {
 } from '@paochi/contracts';
 
 export class JobSearchPort {
+  async interceptNetworkJobs_dev(
+    input: NetworkInterceptionInput,
+    options?: { exportDir?: string; fileName?: string },
+  ): Promise<NetworkInterceptionOutput> {
+    const result = await this.interceptNetworkJobs(input);
+    if (result.status !== 'SUCCESS') return result;
+    try {
+      const fileName = options?.fileName ?? 'oppo.csv';
+      if (!fileName || basename(fileName) !== fileName || !/\.csv$/i.test(fileName)) {
+        throw new Error('导出文件名必须是不含目录的 CSV 文件名。');
+      }
+      const exportDir = resolve(options?.exportDir ?? 'packages/infrastructure/test/smoke/dev_result');
+      const rows = (this.findJobList(result.payload)?.rows ?? [result.payload]).map((value): Record<string, unknown> =>
+        value && typeof value === 'object' && !Array.isArray(value)
+          ? Object.fromEntries(Object.entries(value)) : { payload: value },
+      );
+      const columns = Array.from(new Set(rows.flatMap((row) => Object.keys(row))));
+      const cell = (value: unknown): string => {
+        const text = value === undefined ? '' : typeof value === 'string' ? value : JSON.stringify(value);
+        return `"${text.replace(/\\/g, '\\\\').replace(/\r\n|[\r\n\v\f\u0085\u2028\u2029]/g, '\\n').replace(/"/g, '""')}"`;
+      };
+      const csv = [columns.map(cell).join(','), ...rows.map((row) =>
+        columns.map((column) => cell(row[column])).join(','),
+      )].join('\r\n');
+      await mkdir(exportDir, { recursive: true });
+      await writeFile(resolve(exportDir, fileName), `\uFEFF${csv}\r\n`, 'utf8');
+      return result;
+    } catch (error) {
+      return this.result({
+        status: 'FAILED', error: error instanceof Error ? error.message : '开发者模式 CSV 导出失败。',
+      });
+    }
+  }
+
   async interceptNetworkJobs(input: NetworkInterceptionInput): Promise<NetworkInterceptionOutput> {
     let browser: Browser | undefined;
     let context: BrowserContext | undefined;
@@ -37,15 +73,25 @@ export class JobSearchPort {
       page = await context.newPage();
       const remaining = () => Math.max(1, deadline - Date.now());
       let settled = false;
-      waiting = page.waitForResponse((response) => {
+      const matches = (response: Response) => {
         const request = response.request();
         return ['xhr', 'fetch'].includes(request.resourceType()) &&
           request.method() === options.method &&
           (response.url().includes(options.urlPattern) || Boolean(pattern?.test(response.url())));
-      }, { timeout: remaining() }).then(
-        (response) => { settled = true; return { response }; },
-        (error: unknown) => { settled = true; return { error }; },
-      );
+      };
+      const listen = () => {
+        settled = false;
+        return page!.waitForResponse(matches, { timeout: remaining() }).then(
+          (response) => { settled = true; return { response }; },
+          (error: unknown) => { settled = true; return { error }; },
+        );
+      };
+      const navigationResponses: Response[] = [];
+      const observeNavigation = (response: Response) => {
+        if (matches(response)) navigationResponses.push(response);
+      };
+      if (options.postExtractAction === 'PAGINATE_ALL') page.on('response', observeNavigation);
+      waiting = listen();
 
       const navigation = await page.goto(options.targetUrl, {
         waitUntil: 'domcontentloaded', timeout: remaining(),
@@ -75,14 +121,153 @@ export class JobSearchPort {
         if (captured.error instanceof Error && captured.error.name !== 'TimeoutError') throw captured.error;
         return this.result({ status: 'TIMED_OUT', error: '目标网络响应等待超时。' });
       }
-      const response = captured.response;
+      let response = captured.response;
+      if (options.postExtractAction === 'PAGINATE_ALL') {
+        // SPA 可能先请求未筛选列表，再应用地址中的筛选条件。
+        // 等导航请求稳定后，以页面实际展示的最后一份列表作为分页起点。
+        await page.waitForLoadState('networkidle', { timeout: remaining() });
+        response = navigationResponses.at(-1) ?? response;
+        page.off('response', observeNavigation);
+        const pageSize = page.locator('.el-pagination__sizes .el-select').filter({ visible: true }).first();
+        if (await pageSize.count() > 0) {
+          await page.mouse.wheel(0, 100_000);
+          await pageSize.click({ timeout: remaining() });
+          const choices = page.locator('.el-select-dropdown__item').filter({ visible: true });
+          await choices.first().waitFor({ state: 'visible', timeout: remaining() });
+          const fifty = choices.filter({ hasText: /^\s*50\s*条\s*\/\s*页\s*$/ }).first();
+          if (await fifty.count() > 0) {
+            waiting = listen();
+            await fifty.click({ timeout: remaining() });
+            while (!settled && Date.now() < deadline) {
+              await Promise.race([waiting, new Promise<void>((resolve) => setTimeout(resolve, Math.min(250, remaining())))]);
+              takeover = await this.detectTakeover(page);
+              if (takeover) return takeover;
+            }
+            const resized = await waiting;
+            if (!resized.response) {
+              if (resized.error) throw resized.error;
+              return this.result({ status: 'TIMED_OUT', error: '切换每页数量后等待响应超时。' });
+            }
+            response = resized.response;
+            await page.waitForLoadState('networkidle', { timeout: remaining() });
+          } else {
+            await page.keyboard.press('Escape');
+          }
+        }
+      }
       if (response.status() === 403) {
         return (await this.detectTakeover(page, true, response))!;
       }
       if (response.status() >= 400) {
         return this.result({ status: 'FAILED', error: `HTTP_${response.status()}` });
       }
-      const payload = await this.readPayload(response, deadline - Date.now());
+      let payload = await this.readPayload(response, deadline - Date.now());
+      if (options.postExtractAction === 'PAGINATE_ALL') {
+        const first = this.findJobList(payload);
+        if (!first) return this.result({ status: 'FAILED', error: 'PAGINATION_JOB_LIST_NOT_FOUND' });
+        const rows: unknown[] = [];
+        const seen = new Set<string>();
+        const append = (records: unknown[]) => {
+          for (const record of records) {
+            let key = JSON.stringify(record);
+            if (record && typeof record === 'object') {
+              for (const id of ['idRecruitPosition', 'platformJobId', 'idProjPosition', 'JobAdId', 'Id', 'id']) {
+                const value = Reflect.get(record, id);
+                if ((typeof value === 'string' && value.trim()) || typeof value === 'number') {
+                  key = `${id}:${value}`;
+                  break;
+                }
+              }
+            }
+            if (!seen.has(key)) { seen.add(key); rows.push(record); }
+          }
+        };
+        append(first.rows);
+        let pageCount = 1;
+        for (;;) {
+          if (Date.now() >= deadline) {
+            return this.result({ status: 'TIMED_OUT', error: '分页采集未完成，已达到总超时。' });
+          }
+          takeover = await this.detectTakeover(page);
+          if (takeover) return takeover;
+          if (first.total !== undefined && rows.length >= first.total) {
+            if (rows.length !== first.total) {
+              return this.result({ status: 'FAILED', error: 'PAGINATION_TOTAL_MISMATCH' });
+            }
+            break;
+          }
+          const next = (options.paginationSelector
+            ? page.locator(options.paginationSelector)
+            : page.locator('.ant-pagination-next, .el-pagination .btn-next, [aria-label="Next Page"], [aria-label="下一页"]')
+              .or(page.getByRole('button', { name: /^(下一页|下页|next(?: page)?)$/i }))
+          ).filter({ visible: true }).first();
+          const hasNext = await next.count() > 0;
+          if (hasNext) {
+            const disabled = await next.isDisabled() || await next.getAttribute('aria-disabled') === 'true' ||
+              await next.getAttribute('disabled') !== null ||
+              /(?:^|\s)(disabled|is-disabled|ant-pagination-disabled)(?:\s|$)/.test(await next.getAttribute('class') ?? '');
+            if (disabled) {
+              if (first.total !== undefined && rows.length !== first.total) {
+                return this.result({ status: 'FAILED', error: `PAGINATION_INCOMPLETE: ${rows.length}/${first.total}` });
+              }
+              break;
+            }
+          } else if (options.paginationSelector || first.total === undefined) {
+            return this.result({ status: 'FAILED', error: 'PAGINATION_CONTROL_NOT_FOUND' });
+          }
+          if (pageCount >= options.maxPages) {
+            return this.result({ status: 'FAILED', error: `PAGINATION_MAX_PAGES_REACHED: ${pageCount}` });
+          }
+          // 无分页按钮的列表可由滚动触发加载；滚动和点击都必须先注册监听。
+          waiting = listen();
+          await page.mouse.wheel(0, 100_000);
+          if (hasNext) await next.click({ timeout: remaining() });
+          while (!settled && Date.now() < deadline) {
+            await Promise.race([waiting, new Promise<void>((resolve) => setTimeout(resolve, Math.min(250, remaining())))]);
+            takeover = await this.detectTakeover(page);
+            if (takeover) return takeover;
+          }
+          const capturedPage = await waiting;
+          if (!capturedPage.response) {
+            if (capturedPage.error) throw capturedPage.error;
+            return this.result({ status: 'TIMED_OUT', error: '下一页网络响应等待超时。' });
+          }
+          if (capturedPage.response.status() === 403) {
+            return (await this.detectTakeover(page, true, capturedPage.response))!;
+          }
+          if (capturedPage.response.status() >= 400) {
+            return this.result({ status: 'FAILED', error: `HTTP_${capturedPage.response.status()}` });
+          }
+          const nextPayload = await this.readPayload(capturedPage.response, deadline - Date.now());
+          await page.waitForLoadState('networkidle', { timeout: remaining() });
+          const nextList = this.findJobList(nextPayload);
+          if (!nextList || JSON.stringify(nextList.path) !== JSON.stringify(first.path)) {
+            return this.result({ status: 'FAILED', error: 'PAGINATION_JOB_LIST_CHANGED' });
+          }
+          if (first.total !== undefined && nextList.total !== first.total) {
+            return this.result({ status: 'FAILED', error: 'PAGINATION_TOTAL_CHANGED' });
+          }
+          const previousCount = rows.length;
+          append(nextList.rows);
+          if (rows.length === previousCount) {
+            return this.result({ status: 'FAILED', error: 'PAGINATION_NO_PROGRESS' });
+          }
+          pageCount++;
+        }
+        // 保留首份响应的外层结构与元数据，只替换列表为去重后的全部记录。
+        payload = structuredClone(payload);
+        if (first.path.length === 0) {
+          payload = rows;
+        } else {
+          let container: unknown = payload;
+          for (const key of first.path.slice(0, -1)) {
+            if (!container || typeof container !== 'object') throw new Error('PAGINATION_PAYLOAD_INVALID');
+            container = Reflect.get(container, key);
+          }
+          if (!container || typeof container !== 'object') throw new Error('PAGINATION_PAYLOAD_INVALID');
+          Reflect.set(container, first.path[first.path.length - 1]!, rows);
+        }
+      }
       return this.result({
         status: 'SUCCESS', interceptedUrl: response.url(), httpStatus: response.status(), payload,
       });
@@ -108,6 +293,25 @@ export class JobSearchPort {
       // 关闭页面会终止 waitForResponse；所有拒绝已在注册监听时转换为结果。
       if (waiting) await waiting;
     }
+  }
+
+  private findJobList(value: unknown, path: string[] = []):
+    { rows: unknown[]; path: string[]; total?: number } | undefined {
+    if (Array.isArray(value)) return { rows: value, path };
+    if (!value || typeof value !== 'object') return undefined;
+    const reportedTotal = Reflect.get(value, 'total') ?? Reflect.get(value, 'Count');
+    const total = typeof reportedTotal === 'number' && Number.isInteger(reportedTotal) && reportedTotal >= 0
+      ? reportedTotal : undefined;
+    const entries = Object.entries(value);
+    const ordered = [
+      ...entries.filter(([key]) => ['records', 'jobs', 'list', 'items', 'Data'].includes(key)),
+      ...entries.filter(([key]) => !['records', 'jobs', 'list', 'items', 'Data'].includes(key)),
+    ];
+    for (const [key, nested] of ordered) {
+      const found = this.findJobList(nested, [...path, key]);
+      if (found) return { ...found, total: found.total ?? total };
+    }
+    return undefined;
   }
 
   private async detectTakeover(page: Page, forbidden = false, response?: Response): Promise<NetworkInterceptionOutput | undefined> {

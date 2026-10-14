@@ -46,30 +46,43 @@
 | **TC-06** | 代次并发写屏障 | `run` 遭遇代次冲突（当前 Run 的 generation 滞后于数据库任务最新 generation）时，触发写屏障阻断执行，防止过期写入。 | AC-RUNTIME-07<br>`taskSchema.generation` |
 | **TC-07** | 预算边界与熔断重排 | 边界值测试：按 `runtimePolicy` 预算硬上限（5 次模型调用、8 次工具调用）推进，超限一次立刻熔断置回 `QUEUED` 并释放租约，Run 状态置为 `INTERRUPTED`。 | AC-RUNTIME-08<br>`taskSchema.status` |
 
+### 2.3 浏览器交互工具契约测试集 (`packages/contracts/test/browser-tools.test.ts`)
+
+针对 `browserToolSpecs.getJobPage` 的静态契约、入参鉴别与回执格式进行确定性校验：
+
+| 用例编号 | 测试名称 | 被测规则与断言目标 | 契约对齐依据 |
+| :--- | :--- | :--- | :--- |
+| **TC-TOOL-01** | 元信息与激活策略 | 断言工具描述精准包含五大原子动作，`write: true` 且激活策略对齐 `ALWAYS_AVAILABLE`。 | `browserToolSpecs.getJobPage` |
+| **TC-TOOL-02** | 五类动作入参设防 | 逐一验证 `OPEN`（URL校验）、`OBSERVE`（`pageRef`校验）、`CLICK`/`FILL`/`SET_CHECKED`（`elementRef`与参数强类型）边界。 | `getJobPageInputSchema` |
+| **TC-TOOL-03** | 语义快照与异常分支 | 验证 `SUCCESS`（语义元素与文本摘要）及 `NEED_TAKEOVER`/`TIMED_OUT`/`FAILED` 鉴别联合分支。 | `getJobPageOutputSchema` |
+| **TC-TOOL-04** | 工具回执包装兼容性 | 验证 `browserToolResultSchema` 能同时承接正常页面快照出参和系统级标准工具失败对象（`toolFailureSchema`）。 | `browserToolResultSchema` |
+
 ---
 
 ## 3. 基础设施模块测试套件矩阵 (Infrastructure Test Suite Matrix)
 
-### 3.1 浏览器网络请求窃听与接管测试集 (`packages/infrastructure/test/browser.test.ts`)
+### 3.1 页面原子交互与语义快照探索测试集 (`packages/infrastructure/test/browser.test.ts`)
 
-本套件严格对齐 `docs/spec_infrastructure.md` 中的 **AC-INFRA-03 与 AC-INFRA-04** 验收准则，测试入口类必须与接口同名唯一命名为 **`JobSearchPort`**（实现契约 `JobSearchPort`，严禁私造别名），基于本地受控 HTTP 靶场服务进行零外部网络依赖的确定性断言：
+本套件严格对齐 `docs/spec_infrastructure.md` 中的 **AC-INFRA-03 与 AC-INFRA-04** 验收准则，测试入口函数为契约函数 **`getJobPage`**（实现契约 `getJobPage = (input: GetJobPageInput) => Promise<GetJobPageOutput>`，方便工具注册直接接通，严禁别名），基于本地受控 HTTP 靶场服务进行零外部网络依赖的确定性断言：
 
 | 用例编号 | 测试名称 | 被测规则与断言目标 | 契约对齐依据 |
 | :--- | :--- | :--- | :--- |
-| **TC-INTERCEPT-01** | 顺风局·神偷探囊 | 页面导航加载 SPA 过程中，驱动自主启动浏览器并在网络层精准截获目标 API 响应（`/api/jobs/list`），断言 HTTP 200 与完整 JSON 岗位载荷。 | AC-INFRA-03<br>`networkInterceptionInputSchema` |
-| **TC-INTERCEPT-02** | 翻山局·滑到底线 | 针对懒加载页面，当 `postExtractAction: 'SCROLL_DOWN'` 时，驱动自主执行向下滚动，激发出第二页接口（`/api/jobs/page2`）并成功截获。 | AC-INFRA-03<br>`postExtractAction` |
-| **TC-INTERCEPT-03** | 逆风局·泥泞报警 | 遭遇 403 重定向、验证码挑战或扫码阻碍时，驱动不得崩溃或抛出未捕获异常，必须精准返回 `status: 'NEED_TAKEOVER'` 与 `QR_LOGIN_REQUIRED`。 | AC-INFRA-04<br>`networkInterceptionOutputSchema` |
-| **TC-INTERCEPT-04** | 耐力局·超时熔断 | 目标接口未触发时，在指定 `timeoutMs` 内安全熔断，返回 `status: 'TIMED_OUT'`，且不挂起后台进程。 | AC-INFRA-03<br>`networkInterceptionOutputSchema` |
-| **TC-INTERCEPT-05** | 会话隔离守门人 | 连续多次调用时，各 Page 生命周期独立，旧监听器不得串扰，验证零监听器残留与会话隔离。 | AC-INFRA-03<br>`JobSearchPort` |
-| **TC-INTERCEPT-06** | 资源释放自闭环 | 无论调用是正常命中还是超时熔断，底层拉起的浏览器与上下文实例必须在内部 `finally` 中被可靠 `close()` 释放，测试通过 Spy 严格核验调用计数。 | AC-INFRA-03<br>Encapsulated Lifecycle |
+| **TC-PAGE-01** | 原子导航与观察 (OPEN) | 首次传入目标 URL，驱动建立会话并返回首屏紧凑语义快照，断言获得 `pageRef` 句柄、`title`、核心 `text` 正文及可交互元素列表 `elements`。 | AC-INFRA-03<br>`getJobPageInputSchema (OPEN)` |
+| **TC-PAGE-02** | 被动感知更新 (OBSERVE) | 针对已存在的 `pageRef` 主动请求观察快照，验证在不破坏页面现有状态的前提下返回最新视图数据。 | AC-INFRA-03<br>`getJobPageInputSchema (OBSERVE)` |
+| **TC-PAGE-03** | 推进探索交互 (CLICK) | 传入指定 `elementRef` 执行点击（如切换“实习生招聘”Tab），断言驱动准确触发 DOM 事件且出参的 `text` 动态反映内容切换。 | AC-INFRA-03<br>`getJobPageInputSchema (CLICK)` |
+| **TC-PAGE-04** | 条件输入填充 (FILL) | 传入输入框 `elementRef` 与 `value` 填充搜索词，配合后续点击提交，断言页面正文反映搜索词已注入。 | AC-INFRA-03<br>`getJobPageInputSchema (FILL)` |
+| **TC-PAGE-05** | 筛选状态切换 (SET_CHECKED) | 传入复选框 `elementRef` 与 `checked: true`，断言页面状态成功反映筛选状态已开启。 | AC-INFRA-03<br>`getJobPageInputSchema (SET_CHECKED)` |
+| **TC-PAGE-06** | 逆风安全接管 (NEED_TAKEOVER) | 遭遇 403 阻碍或滑块验证挑战时，驱动不得崩溃，必须精准结构化返回 `status: 'NEED_TAKEOVER'` 与对应阻碍类型。 | AC-INFRA-04<br>`getJobPageOutputSchema` |
 
-### 3.2 真实招聘源实弹冒烟测试集 (`packages/infrastructure/test/smoke/oppo-live.smoke.test.ts`)
+### 3.2 真实招聘源实弹冒烟测试集 (`packages/infrastructure/test/smoke/`)
 
-独立于日常 CI/单测执行，专门用于验证真实外部互联网环境下的全链路打通：
+独立于日常 CI/单测执行，专门用于验证真实外部互联网环境下的全链路打通与开发者落盘：
 
 | 用例编号 | 测试名称 | 被测规则与断言目标 | 执行方式 |
 | :--- | :--- | :--- | :--- |
 | **SMOKE-OPPO-01** | OPPO 真实寻梦实习窃听 | 自主拉起真实 Chromium，直奔真实 OPPO 校招页截获真实 `openapi/position/pageNew`，断言 `records.length > 0` 并核验首条岗位真实字段。 | 独立运行：<br>`pnpm test:smoke` |
+| **SMOKE-DEV-01** | 开发者模式：拉到底部 + 翻页到底 并导出全量校招 oppo.csv | 访问全量校招列表（无 Intern 过滤，共 237 条，约 24 页），调用 `interceptNetworkJobs_dev` 配合 `postExtractAction: 'PAGINATE_ALL'`，驱动必须向下滚动到底部激发出分页器，随后循环点击翻页直至末页，把全量 237 条记录统一写入 `packages/infrastructure/test/smoke/dev_result/oppo.csv`；严格断言 CSV 数据行数完全等于 OPPO 官方接口披露的岗位总数 `total >= 200`（精确到 237 条，少一条即未翻到底）。 | 独立运行：<br>`pnpm test:smoke` |
+| **SMOKE-DEV-02** | 开发者模式：vivo 全量校招（含实习，251条）翻页到底并导出 vivo.csv | 访问 vivo 全量校园招聘页面（`https://hr-campus.vivo.com/jobs`，全量 251 条，约 13 页），窃听 `POST /api/Jobad/GetJobAdPageList` 并滚动翻页到底，将全量岗位写入 `packages/infrastructure/test/smoke/dev_result/vivo.csv`；严格断言 CSV 数据行数与官方接口返回的 `Count`（当前 251 条，$\ge 200$ 条）严格一致。 | 独立运行：<br>`pnpm test:smoke` |
 
 ---
 
