@@ -17,7 +17,7 @@ describe('ModelPort: 大模型远程连接实弹冒烟测试', () => {
       '必须在 .env 中设置 TEST_MODEL_API_KEY 密钥才能执行真实模型连接测试',
     ).toBeTruthy();
 
-    const client = new (ModelPort as unknown as IModelPort)({
+    const client = new ModelPort({
       protocol,
       base_url: baseUrl,
       api_key: apiKey,

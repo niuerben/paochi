@@ -7,7 +7,7 @@
 * **核心职责**：
   * **上下文装配与预算控制 (Context Engine)**：负责多源业务数据的快照聚合、固定窗口裁剪与 JSON 结构保全。
   * **运行时决策与中断恢复 (Runtime Engine)**：驱动大模型决策循环（Run Loop），管理执行配额、租约心跳，提供基于检查点的幂等恢复机制。
-  * **工作流编排与工具网关 (Workflow & Tool Gateway)**：串联求职全生命周期（机会发现、定制物料、自动化填报），分发工具调用并落库回执。
+  * **工具注册与执行网关 (Tool Gateway)**：向大模型暴露工具元数据，分发工具调用并校验执行回执。
 
 ---
 
@@ -16,10 +16,8 @@
 ```text
 packages/agent/
 ├── src/
-│   ├── context.ts        # 上下文装配器：事实聚合、固定窗口裁剪与结构保全 (导出 buildContext)
+│   ├── context.ts        # 上下文引擎：事实聚合、固定窗口裁剪与消息组装 (导出 Context 类)
 │   ├── runtime.ts        # 执行中枢引擎：Run 调度循环、租约控制、代次隔离与检查点推进 (导出 AgentRuntime)
-│   ├── workflows.ts      # 业务流水线剧本：机会扫描 (scan-opportunities) 与投递 (prepare-and-apply) 编排
-│   ├── memory.ts         # 记忆管理器：会话历史摘要生成 (summarizeSession) 与覆盖游标推进
 │   ├── tools.ts          # 工具注册中心：白名单拦截、超时熔断与执行回执核验 (导出 ToolRegistry)
 │   └── index.ts          # Agent 统一导出入口
 └── test/                 # 运行循环、中断重试、上下文裁剪与检查点恢复测试
@@ -40,12 +38,12 @@ flowchart TD
         Evidence["Evidence"]
     end
 
-    buildContext["buildContext"]
+    Context["Context (上下文引擎)"]
 
-    Task -->|"task"| buildContext
-    Session -->|"session"| buildContext
-    Profile -->|"profile"| buildContext
-    Evidence -->|"evidences"| buildContext
+    Task -->|"task"| Context
+    Session -->|"session"| Context
+    Profile -->|"profile"| Context
+    Evidence -->|"evidences"| Context
 
     subgraph RUNTIME_BOUNDARIES["运行时核心契约边界"]
         AgentRuntime["AgentRuntime"]
@@ -54,92 +52,48 @@ flowchart TD
         RuntimeStorePort["RuntimeStorePort"]
     end
 
-    buildContext -->|"ContextOutput"| AgentRuntime
+    Context -->|"getContext / compactContext -> ModelMessage[]"| AgentRuntime
 
     AgentRuntime <-->|"callModel"| ModelPort
     AgentRuntime <-->|"execute"| ToolRegistryPort
     AgentRuntime <-->|"claimTask / saveCheckpoint / commitTask"| RuntimeStorePort
 ```
 
-### 五大模块职责与协作关系
+### 三大核心模块职责与协作关系
 
-1. **`workflows.ts` (工作流业务剧本)**：
-   * 业务场景的编排蓝图（如岗位扫描 `scan-opportunities`、针对性物料定制与自动化填报 `prepare-and-apply`）；
-   * 为单次执行提供阶段引导、目标 Prompt 与可用工具集合，让 Agent 始终处于清晰的业务轨道中。
-2. **`memory.ts` (会话记忆管理)**：
-   * 管理跨轮次的对话历史沉淀，定期通过 `summarizeSession` 生成历史文本摘录，并推进覆盖游标 `summaryThrough`；
-   * 为装配器提供稳定的背景记忆，避免多轮长对话累积导致的 Token 膨胀。
-3. **`context.ts` (上下文装配引擎)**：
+1. **`context.ts` (上下文装配引擎)**：
    * 大模型调用的“事实打包器”；
-   * 负责聚合 `workflows.ts` 的场景引导、`memory.ts` 的历史摘录，以及底层的求职画像、有效证据链与当前实体快照引用；
-   * 通过窗口截取与整条淘汰机制，向 Runtime 输出一份体量可控、语法结构合法的 Prompt 数据包。
-4. **`runtime.ts` (运行时执行中枢)**：
+   * 负责聚合底层的求职画像（`Profile`）、有效证据链（`Evidence`）与当前任务指令，剔除软失效数据；
+   * 通过固定窗口截取与整条淘汰机制，向 Runtime 输出一份体量可控（$\le 26,000$ 字符）、语法结构合法的 Prompt 数据包。
+2. **`runtime.ts` (运行时执行中枢)**：
    * Agent 系统的“大脑中枢”；
    * 调度器唤醒工单后，Runtime 原子认领任务并分配执行代次（Run）；
    * 驱动大模型调用，协调 `tools.ts` 执行外部动作，并在每一步将模型交互与工具结果写入检查点（Checkpoint）；
-   * 全程维持租约心跳，防范进程崩溃，提供基于检查点的高可用恢复。
-5. **`tools.ts` (工具注册与执行网关)**：
+   * 全程维持租约心跳，防范进程崩溃，提供基于检查点的高可用恢复。专用 Agent（如 `SearchAgent`）由其派生或配置实例化。
+3. **`tools.ts` (工具注册与执行网关)**：
    * 对应契约 `ToolRegistryPort` 与实现类 `ToolRegistry`；
-   * 依据契约 `toolSpecs` 动态生成向模型暴露的工具定义清单；
+   * 依据契约向模型统一暴露已注册的工具定义清单（无需 `workflow` 过滤）；
    * 负责工具调用的白名单拦截、参数强校验、结合 `Task + callId` 查验 `ToolExecution` 回执实现幂等重放，并将副作用回执安全落库。
 
 ---
 
 ## 4. 核心机制
 
-### 4.1 工作流编排与流水线剧本 (`workflows.ts`)
+### 4.1 上下文装配与保真机制 (`context.ts`)
 
-`workflows.ts` 定义了求职业务场景的顶层执行蓝图，将不同求职阶段的业务目标转化为大模型提示词与工具权限白名单。
-
-#### 1. 场景划分与工具权限隔离
-
-系统定义了两套标准业务流水线工作流：
-
-* **`scan-opportunities` (机会扫描与评估)**：
-  * **业务目标**：发现岗位、评估人岗匹配度，产出机会画像。
-  * **工具白名单**：只开放读取类工具（如 `get_profile`、`get_job`、`list_evidence`、`evaluate_match`），严禁授予材料写入或投递动作。
-* **`prepare-and-apply` (物料定制与自动化填报)**：
-  * **业务目标**：针对目标岗位定向定制简历、准备申请问答并执行最终投递。
-  * **工具白名单**：开放上下文读取（`get_application_context`）、物料生成修改与申请填报工具。
-
-#### 2. 场景系统提示词与确定性引导
-
-工作流为 Agent 单次执行注入专属的 System Prompt 引导规范，明确阶段交付物与决策依据，使大模型推理始终受限于求职真实证据与岗位客观要求。
-
----
-
-### 4.2 会话记忆压缩与游标演进 (`memory.ts`)
-
-`memory.ts` 负责管理多轮长对话的背景沉淀，在长周期求职跟进中保护上下文窗口不受历史对话泛滥影响。
-
-#### 1. 会话历史摘要提取 (`summarizeSession`)
-
-* **压缩触发机制**：当历史会话消息超出活跃观察窗口时，由记忆管理器触发文本摘要压缩；
-* **摘要产出与更新**：大模型将已确认的求职偏好、阶段决策和事实共识浓缩为精炼的文本摘要 `summary`，更新至 `Session` 实体。
-
-#### 2. 覆盖游标单调递增性 (`summaryThrough`)
-
-* **单调推进保障**：压缩历史记录时，覆盖游标 `summaryThrough` 必须严格单调递增（`through > session.summaryThrough`），禁止向后倒退或覆盖截取；
-* **滑动窗口保护**：最新 12 条对话记录保留在明文窗口中，不参与当前批次的历史摘录合并，确保最近交互体验流畅自然。
-
----
-
-### 4.3 上下文装配与保真机制 (`context.ts`)
-
-`context.ts` 的核心目标是通过纯函数 `buildContext` 向大模型提供自洽、准确且不超限的数据视图，涵盖多源事实投影与保真体积控制两部分。
+`context.ts` 的核心目标是通过 `Context` 类契约（接收 `ContextInput` 构造）向大模型提供自洽、准确且不超限的 `ModelMessage[]` 视图，涵盖多源事实投影（`getContext()`）与保真体积控制（`compactContext()`）两部分。
 
 #### 1. 多源业务快照投影
 
-每次调用大模型前，按需打包四个维度的最新数据：
+初始化 `Context` 实例时，按需打包三个维度的最新数据并装配为标准的 `ModelMessage[]`（包含装载业务快照的 `system` 消息与历史对话）：
 
-* **工作流指导**：注入业务流水线专属的系统 Prompt；
-* **本轮快照引用 (`currentReferences`)**：注入当前读取的 `preparationId`、`preparationVersion`、`artifactId`、`formSnapshotId` 等快照信息，帮助模型聚焦当前求职筹备实体版本（快照引用为只读视图，服务在写入时会再次复验）；
 * **画像与证据链**：注入求职画像（`Profile`，附带版本）与最近未撤销的有效证据条目（`Evidence`，关联真实 `evidenceId`，防止模型幻觉）；
-* **会话背景**：提取 `Session.summary` 历史摘录与近期对话记录。
+* **任务目标与指令**：提取当前任务（`Task`）的意图与业务载荷参数（`payload`）；
+* **本轮快照引用 (`currentReferences`)**：注入当前读取的 `preparationId`、`preparationVersion`、`artifactId` 等快照信息，帮助模型聚焦当前求职筹备实体版本（快照引用为只读视图，服务在写入时会再次复验）。
 
 #### 2. 固定窗口与确定性结构保全
 
-为避免破坏 JSON 序列化结构，上下文控制采用“固定窗口截取 + 整条有序淘汰”策略：
+调用 `compactContext()` 时，为避免破坏 JSON 序列化结构，上下文控制采用“固定窗口截取 + 整条有序淘汰”策略对消息历史实施压缩：
 
 * **固定观察窗口**：
   * 最近 12 条会话消息（单条正文保护性截取上限 2,000 字符）；
@@ -152,7 +106,7 @@ flowchart TD
 
 ---
 
-### 4.4 运行时执行中枢与状态流转 (`runtime.ts`)
+### 4.2 运行时执行中枢与状态流转 (`runtime.ts`)
 
 `packages/agent/src/runtime.ts`（导出 `AgentRuntime` 类）负责在不可靠的外部环境下，保障任务执行的确定性、租约活性与状态一致性。
 
@@ -285,13 +239,13 @@ Checkpoint 是长周期执行的断点续传底座，通过状态机指针 `phas
 
 ---
 
-### 4.5 工具注册分发与执行回执 (`tools.ts`)
+### 4.3 工具注册分发与执行回执 (`tools.ts`)
 
 `tools.ts` 作为 Agent 外部动作网关，负责向模型暴露工具元数据，并调度真实的执行副作用。
 
 #### 1. 工具定义提取 (`getDefinitions`)
 
-* **全局工具定义统一暴露**：向模型统一暴露已注册的工具清单；
+* **全局工具定义统一暴露**：向模型统一暴露已注册的工具清单（无需依赖虚空 workflow 过滤）；
 * **类型与格式对齐**：工具定义格式严格契合大模型 Function Calling 标准规范。
 
 #### 2. 工具执行、超时熔断与回执落库 (`execute`)
@@ -306,7 +260,7 @@ Checkpoint 是长周期执行的断点续传底座，通过状态机指针 `phas
 
 ### 5.1 运行时验收准则 (Runtime Acceptance Criteria)
 
-在系统实现与自动化测试中，Agent 模块必须满足以下 16 项严格验收准则：
+在系统实现与自动化测试中，Agent 模块必须满足以下 15 项严格验收准则：
 
 1. **AC-RUNTIME-01 (原子认领与创建 Run)**：
    * `AgentRuntime.claim()` 必须在单个数据库事务内完成：选择 `QUEUED` 任务、创建对应 `Run`、更新任务为 `RUNNING`、递增 `generation` 并锁定租约（30s）。杜绝任务已锁定但 Run 悬空的中间态。
@@ -346,15 +300,24 @@ Checkpoint 是长周期执行的断点续传底座，通过状态机指针 `phas
       * **TC-01 (超限整条淘汰)**：数据总长超限时，优先从最旧的证据逐条移除至 <= 26,000 字符，且最终 JSON 反序列化合法；
       * **TC-02 (撤销证据硬隔离)**：标记为 `revoked: true` 的证据，装配时硬性过滤，绝不进入大模型上下文；
       * **TC-03 (对话保护固定窗口)**：对话消息只保留最近 12 条明文历史，超出 12 条的较旧对话不进入该窗口；
-      * **TC-04 (会话摘要游标单调递增)**：压缩历史记录时，覆盖游标 `summaryThrough` 必须严格单调递增，禁止倒退；
+      * **TC-04 (固定观察窗口单向截取)**：多轮对话记录截取时，严格按最新消息单向向前保留至上限窗口，杜绝乱序丢失；
       * **TC-05 (实体版本只读防篡改)**：`currentReferences` 仅注入只读版本快照，模型参数不得自增篡改版本号。
 14. **AC-RUNTIME-14 (工具定义提供与超时熔断)**：
-    * **工具定义统一提供**：`ToolRegistry.definitions()` 向大模型提供已注册的工具定义；
+    * **工具定义统一提供**：`ToolRegistry.definitions()` 向大模型提供已注册的工具定义清单；
     * **工具执行硬性超时熔断**：每个工具的调用必须施加基于 `AbortSignal` 的强超时保护（默认读写工具 5,000ms，外部源读取 15,000ms），超时必须映射为可重试错误或熔断处理，禁止悬挂挂起。
-15. **AC-RUNTIME-15 (会话记忆游标单调递增性)**：
-    * **`summaryThrough` 单调推进**：调用 `summarizeSession` 压缩历史记录时，覆盖游标 `summaryThrough` 必须严格单调递增（`through > session.summaryThrough`），禁止向后倒退或覆盖截取；
-    * **滑动窗口历史保护**：最新 12 条对话记录必须完整保留在明文窗口中，不参与当前批次的历史摘录合并。
-16. **AC-RUNTIME-16 (本轮快照引用只读性与不可自增篡改)**：
+15. **AC-RUNTIME-15 (本轮快照引用只读性与不可自增篡改)**：
     * **`currentReferences` 仅供模型聚焦读取**：大模型不得在请求参数中直接篡改或凭空编造版本号；
     * **服务端最终乐观锁裁决**：工具分发到业务底层执行写入时，必须以仓储中实体的最新版本为准，若版本已发生变动必须报 `VERSION_CONFLICT`，模型快照无权强行覆盖。
+
+---
+
+## 6. 未来规划与路线图 (Roadmap & Future Plans)
+
+以下特性暂不纳入当前规范与实现，保留在演进路线图中：
+
+1. **工作流编排器与多阶段业务剧本 (Workflow Orchestration & Pipelines)**：
+   * 未来当求职全链路扩展至多阶段长流水线时，引入专职的编排剧本（`workflows.ts`），规范跨任务阶段流转与状态机编排。
+2. **跨会话自主长期记忆与滚动摘要压缩 (Autonomous Memory & Compaction)**：
+   * 未来引入独立的记忆管理器（`memory.ts`），通过大模型定期对历史对话生成高质量文本摘要，并推进单调递增游标（`summaryThrough`），实现低成本长期记忆沉淀。
+
 

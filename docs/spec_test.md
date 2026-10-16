@@ -29,12 +29,12 @@
 
 ### 2.1 上下文装配与保真测试集 (`packages/agent/test/context.test.ts`)
 
-本套件严格对齐 `docs/spec_agent.md` 中的 **AC-RUNTIME-13** 验收准则，测试入口函数必须唯一命名为 **`buildContext`**（实现契约 `buildContext = (input: ContextInput) => ContextOutput`，严禁出现 `ContextBuilder` 等别名），覆盖大模型上下文装配时的硬性边界防护：
+本套件严格对齐 `docs/spec_agent.md` 中的 **AC-RUNTIME-13** 验收准则，测试入口类必须唯一命名为 **`Context`**（实现契约 `interface Context`，包含构造签名 `new (input: ContextInput): Context`、`getContext(): ModelMessage[]` 与 `compactContext(): ModelMessage[]`，严禁出现 `buildContext` 或 `ContextBuilder` 等别名），覆盖大模型上下文装配时的硬性边界防护：
 
 | 用例编号 | 测试名称 | 被测规则与断言目标 | 契约对齐依据 |
 | :--- | :--- | :--- | :--- |
-| **TC-01** | 超限整条淘汰 | 当总长度严重超出 26,000 字符硬性上限时，按优先级从最旧的证据开始整条移除，直至 $\le 26,000$ 字符，且确保产出的 Context 序列化结构合法完整。 | AC-RUNTIME-13<br>`checkpoint.context: string` |
-| **TC-02** | 撤销证据硬隔离 | 数据库中软标记为 `revoked: true`（已失效/废弃）的证据，在组装上下文时必须被物理过滤，绝对不能进入送给大模型的 Context 中，从根源杜绝幻觉。 | `evidenceSchema.revoked`<br>AC-RUNTIME-13 |
+| **TC-01** | 超限整条淘汰 | 调用 `compactContext()` 时，当总长度超出 26,000 字符硬性上限时，按优先级从最旧的证据开始整条移除，直至 $\le 26,000$ 字符，且确保产出的 `ModelMessage[]` 序列化结构合法完整。 | AC-RUNTIME-13<br>`ModelMessage.content` |
+| **TC-02** | 撤销证据硬隔离 | 数据库中软标记为 `revoked: true`（已失效/废弃）的证据，在组装上下文时必须被物理过滤，绝对不能进入送给大模型的消息列表中，从根源杜绝幻觉。 | `evidenceSchema.revoked`<br>AC-RUNTIME-13 |
 | **TC-03** | 对话保护固定窗口 | 历史对话记录只保留最新的 12 条明文历史进入保护窗口（`messages.slice(-12)`），超出 12 条的更早对话不进入该窗口。 | AC-RUNTIME-13<br>AC-RUNTIME-15 |
 | **TC-04** | 会话摘要游标单调递增 | 压缩历史会话记录时，`summaryThrough` 游标必须严格单调递增（`through > session.summaryThrough`），禁止向后倒退或覆盖截取，防止重复压缩或历史丢失。 | `sessionSchema.summaryThrough`<br>AC-RUNTIME-15 |
 | **TC-05** | 实体版本只读防篡改 | 上下文中的实体版本号（如 `profile.version`）仅作为只读快照供模型理解，大模型无权自增伪造版本号，外部业务写入时由乐观锁按数据库真实最新版本校验。 | `common.subject`<br>AC-RUNTIME-16 |
@@ -79,7 +79,7 @@
 
 | 用例编号 | 测试名称 | 被测规则与断言目标 | 契约对齐依据 | 执行方式 |
 | :--- | :--- | :--- | :--- | :--- |
-| **SMOKE-AGENT-VIVO-01** | vivo 校园招聘真实大模型端到端搜索与 CSV 导出 | 遵循全依赖注入（Option A），测试端自行实现并注入轻量 `InMemoryRuntimeStore`（实现契约 `RuntimeStorePort`），向被测类 `SearchAgent`（位于 `packages/agent/src/runtime.ts`）显式注入存储与外设驱动。基于 `.env` 配置真实连接大模型（`MODEL_API_KEY`, `MODEL_BASE_URL`, `MODEL_NAME`），由 `SearchAgent` 自主驱动浏览器访问 vivo 招聘官网（`https://hr-campus.vivo.com/`），通过工具循环探索并提取校招岗位，最终将岗位表格写入 `packages/agent/test/smoke/dev_result/vivo.csv`；严格断言 CSV 文件存在、包含 UTF-8 BOM/标准表头且数据行 $\ge 1$ 条有效岗位数据，同时核验底层 Store 中的任务实体与状态被完整持久化。 | `RuntimeStorePort`<br>`browserToolSpecs.getJobPage`<br>`exportJobs`<br>`SearchAgent` | 独立运行：<br>`pnpm test:smoke` |
+| **SMOKE-AGENT-VIVO-01** | vivo 校园招聘真实大模型端到端搜索与 CSV 导出 | 遵循全依赖注入（Option A），测试端自行实现并注入轻量 `InMemoryRuntimeStore`（实现契约 `RuntimeStorePort`），向被测类 `SearchAgent`（位于 `packages/agent/src/runtime.ts`）严格按 `AgentRuntimeDependencies` 显式注入存储端口（`store: RuntimeStorePort`）与大模型端口（`model: ModelPort`，基于 `.env` 配置真实连接，一律使用 `TEST_MODEL_API_KEY`, `TEST_MODEL_BASE_URL`, `TEST_MODEL_NAME`, `TEST_MODEL_PROTOCOL`），严禁向 Agent 层泄漏底层浏览器等具体外设。由 `SearchAgent` 自主驱动工具循环访问 vivo 招聘官网（`https://hr-campus.vivo.com/`）探索并提取校招岗位，最终将岗位表格写入 `packages/agent/test/smoke/dev_result/vivo.csv`；严格断言 CSV 文件存在、包含 UTF-8 BOM/标准表头且数据行 $\ge 1$ 条有效岗位数据，同时核验底层 Store 中的任务实体与状态被完整持久化。 | `RuntimeStorePort`<br>`browserToolSpecs.getJobPage`<br>`exportJobs`<br>`SearchAgent` | 独立运行：<br>`pnpm test:smoke` |
 
 ---
 

@@ -27,7 +27,7 @@ packages/contracts/src/
 
 | 契约归属 | 核心类型 / 函数名 | 输入契约 | 输出契约 | 核心语义 |
 | :--- | :--- | :--- | :--- | :--- |
-| **上下文装配** | `buildContext` | `ContextInput` | `ContextOutput` | 上下文快照装配与体积控制 |
+| **上下文管理** | `Context` / `context` | `ContextInput` (构造入参) | `ModelMessage[]` (由 `getContext`/`compactContext` 返回) | 包含构造函数 `new (input: ContextInput): Context`，对外提供 `getContext` 与 `compactContext` 消息流管理 (`agent/context.ts`) |
 | **运行时认领** | `claim` | `ClaimInput` | `ClaimOutput` | 原子认领任务并分配 Run 与租约 |
 | **运行时执行** | `run` | `RunInput` | `RunOutput` | 驱动执行循环与检查点推进 |
 | **运行时恢复** | `resume` | `ResumeInput` | `ResumeOutput` | 基于最新 Checkpoint 恢复执行 |
@@ -53,3 +53,47 @@ packages/contracts/src/
 5. **同名实现与内聚生命周期（Class-Interface Name Parity & Encapsulated Lifecycle）**：
    * 所有实现层导出的类名**必须与契约声明的接口名一字不差完全一致**（如 `AgentRuntime` 实现类的导出名即为 `AgentRuntime`），严禁私造 `AgentRuntimeImpl` 等别名；
    * 外部端口接口不扩展非必需的生命周期控制方法（如不追加外部 `close()`），资源申请、复用与释放关闭逻辑统一由模块内部闭环管理。
+6. **接口内嵌构造函数规范（Construct Signature in Interface Pattern）**：
+   * 当接口契约代表一个可被实例化的类时，**构造函数签名直接内联声明在接口契约内部**，严禁拆分出多余的 `*Constructor` 别名接口；
+   * 对外方法直接以实例方法暴露，清晰表达类的能力（例如 `getContext` 返回大模型需要的 `ModelMessage[]`，`compactContext` 负责裁剪压缩）。
+
+#### 接口内嵌构造函数标准定义与实现示例
+
+##### 契约层定义 (`packages/contracts/src/agent/context.ts`)
+```ts
+export interface Context {
+  new (input: ContextInput): Context;
+  getContext(): ModelMessage[];
+  compactContext(): ModelMessage[];
+}
+
+export type context = Context;
+```
+
+##### 源码实现层使用示例 (`packages/agent/src/context.ts`)
+```ts
+import type { Context as IContext, ContextInput, ModelMessage } from '@paochi/contracts';
+
+export class Context {
+  private messages: ModelMessage[];
+
+  constructor(input: ContextInput) {
+    // 构造函数接收经过 contextInputSchema.parse(input) 校验的入参
+    // 初始化并组装消息列表 messages
+    this.messages = [];
+  }
+
+  getContext(): ModelMessage[] {
+    return this.messages;
+  }
+
+  compactContext(): ModelMessage[] {
+    // 负责对 messages 消息列表进行截断、过滤与体积压缩
+    return this.messages;
+  }
+}
+
+// 静态强校验：实现类直接对齐契约接口的构造签名与实例能力
+const _assertContextExactMatch: IContext = Context;
+```
+

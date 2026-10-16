@@ -2,82 +2,149 @@ import {
   contextInputSchema,
   contextOutputSchema,
   type ContextInput,
-  type ContextOutput,
+  type ModelMessage,
 } from '@paochi/contracts';
 
-export function buildContext(input: ContextInput): ContextOutput {
-  const data = contextInputSchema.parse(input);
-  const limit = 26_000;
-  const defaultInstruction = '依据求职画像和有效证据准备材料并推进任务目标。';
-  const snapshot = {
-    instruction: data.task.reason || defaultInstruction,
-    task: data.task,
-    currentReferences: {
-      profileId: data.profile.id,
-      profileVersion: data.profile.version,
-      subject: data.task.subject,
-    },
-    profile: {
-      ...data.profile,
-      text: data.profile.text.slice(0, 10_000),
-      entries: data.profile.entries.slice(-30),
-    },
-    evidences: data.evidences
-      .filter((evidence) => !evidence.revoked)
-      .sort((left, right) => Date.parse(left.createdAt) - Date.parse(right.createdAt))
-      .slice(-20)
-      .map((evidence) => ({ ...evidence, text: evidence.text.slice(0, 5_000) })),
-    messages: data.messages
-      .slice(-12)
-      .map((message) => ({ ...message, text: message.text.slice(0, 2_000) })),
-    session: data.session,
-  };
+export class Context {
+  private messages: ModelMessage[] = [];
+  private input: ContextInput;
 
-  let context = JSON.stringify(snapshot);
-  while (context.length > limit && snapshot.evidences.length > 0) {
-    snapshot.evidences.shift();
-    context = JSON.stringify(snapshot);
-  }
-  while (context.length > limit && snapshot.messages.length > 0) {
-    snapshot.messages.shift();
-    context = JSON.stringify(snapshot);
-  }
-  while (context.length > limit) {
-    // 保留事实、硬性约束与求职目标，先淘汰软偏好，再淘汰能力条目。
-    let index = snapshot.profile.entries.findIndex((entry) => entry.kind === 'soft_preference');
-    if (index < 0) {
-      index = snapshot.profile.entries.findIndex((entry) => entry.kind === 'capability');
-    }
-    if (index < 0) break;
-    snapshot.profile.entries.splice(index, 1);
-    context = JSON.stringify(snapshot);
+  constructor(input: ContextInput) {
+    this.input = contextInputSchema.parse(input);
+    this.assembleMessages();
   }
 
-  if (context.length > limit && snapshot.profile.text.length > 0) {
-    const text = snapshot.profile.text;
-    snapshot.profile.text = '';
-    context = JSON.stringify(snapshot);
-    if (context.length <= limit) {
-      // 按实际 JSON 长度寻找可保留的最长文本，计入转义字符的开销。
-      let lower = 0;
-      let upper = text.length;
-      while (lower < upper) {
-        const length = Math.ceil((lower + upper) / 2);
-        snapshot.profile.text = text.slice(0, length);
-        if (JSON.stringify(snapshot).length <= limit) {
-          lower = length;
-        } else {
-          upper = length - 1;
-        }
-      }
-      snapshot.profile.text = text.slice(0, lower);
+  private assembleMessages(): void {
+    const data = this.input;
+    const defaultInstruction = '依据求职画像和有效证据准备材料并推进任务目标。';
+    const snapshot = {
+      instruction: data.task.reason || defaultInstruction,
+      task: data.task,
+      currentReferences: {
+        profileId: data.profile.id,
+        profileVersion: data.profile.version,
+        subject: data.task.subject,
+      },
+      profile: {
+        ...data.profile,
+        text: data.profile.text.slice(0, 10_000),
+        entries: data.profile.entries.slice(-30),
+      },
+      evidences: data.evidences
+        .filter((evidence) => !evidence.revoked)
+        .sort((left, right) => Date.parse(left.createdAt) - Date.parse(right.createdAt))
+        .slice(-20)
+        .map((evidence) => ({ ...evidence, text: evidence.text.slice(0, 5_000) })),
+      messages: data.messages
+        .slice(-12)
+        .map((message) => ({ ...message, text: message.text.slice(0, 2_000) })),
+      session: data.session,
+    };
+
+    const systemContent = JSON.stringify(snapshot);
+    const systemMessage: ModelMessage = {
+      role: 'system',
+      content: systemContent,
+    };
+
+    const historyMessages: ModelMessage[] = snapshot.messages.map((m) => ({
+      role: m.role,
+      content: m.text,
+    }));
+
+    this.messages = [systemMessage, ...historyMessages];
+  }
+
+  getContext(): ModelMessage[] {
+    return structuredClone(this.messages);
+  }
+
+  compactContext(): ModelMessage[] {
+    const limit = 26_000;
+    const data = this.input;
+    const defaultInstruction = '依据求职画像和有效证据准备材料并推进任务目标。';
+    const snapshot = {
+      instruction: data.task.reason || defaultInstruction,
+      task: data.task,
+      currentReferences: {
+        profileId: data.profile.id,
+        profileVersion: data.profile.version,
+        subject: data.task.subject,
+      },
+      profile: {
+        ...data.profile,
+        text: data.profile.text.slice(0, 10_000),
+        entries: data.profile.entries.slice(-30),
+      },
+      evidences: data.evidences
+        .filter((evidence) => !evidence.revoked)
+        .sort((left, right) => Date.parse(left.createdAt) - Date.parse(right.createdAt))
+        .slice(-20)
+        .map((evidence) => ({ ...evidence, text: evidence.text.slice(0, 5_000) })),
+      messages: data.messages
+        .slice(-12)
+        .map((message) => ({ ...message, text: message.text.slice(0, 2_000) })),
+      session: data.session,
+    };
+
+    const size = () => JSON.stringify([
+      { role: 'system', content: JSON.stringify(snapshot) },
+      ...snapshot.messages.map((message) => ({ role: message.role, content: message.text })),
+    ]).length;
+    let context = JSON.stringify(snapshot);
+    while (size() > limit && snapshot.evidences.length > 0) {
+      snapshot.evidences.shift();
       context = JSON.stringify(snapshot);
     }
-  }
+    while (size() > limit && snapshot.messages.length > 0) {
+      snapshot.messages.shift();
+      context = JSON.stringify(snapshot);
+    }
+    while (size() > limit) {
+      let index = snapshot.profile.entries.findIndex((entry) => entry.kind === 'soft_preference');
+      if (index < 0) {
+        index = snapshot.profile.entries.findIndex((entry) => entry.kind === 'capability');
+      }
+      if (index < 0) break;
+      snapshot.profile.entries.splice(index, 1);
+      context = JSON.stringify(snapshot);
+    }
 
-  if (context.length > limit) {
-    throw new RangeError('上下文在允许的裁剪完成后仍超过 26,000 字符。');
-  }
+    if (size() > limit && snapshot.profile.text.length > 0) {
+      const text = snapshot.profile.text;
+      snapshot.profile.text = '';
+      context = JSON.stringify(snapshot);
+      if (size() <= limit) {
+        let lower = 0;
+        let upper = text.length;
+        while (lower < upper) {
+          const length = Math.ceil((lower + upper) / 2);
+          snapshot.profile.text = text.slice(0, length);
+          if (size() <= limit) {
+            lower = length;
+          } else {
+            upper = length - 1;
+          }
+        }
+        snapshot.profile.text = text.slice(0, lower);
+        context = JSON.stringify(snapshot);
+      }
+    }
 
-  return contextOutputSchema.parse({ context, profileVersion: data.profile.version });
+    if (size() > limit) {
+      throw new RangeError('上下文在允许的裁剪完成后仍超过 26,000 字符。');
+    }
+
+    const systemMessage: ModelMessage = {
+      role: 'system',
+      content: context,
+    };
+    const historyMessages: ModelMessage[] = snapshot.messages.map((m) => ({
+      role: m.role,
+      content: m.text,
+    }));
+
+    this.messages = contextOutputSchema.parse([systemMessage, ...historyMessages]);
+    return this.getContext();
+  }
 }

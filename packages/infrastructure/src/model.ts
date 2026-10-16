@@ -65,7 +65,8 @@ export class ModelPort {
             ? this.callAnthropic(messages, tools, controller.signal)
             : this.callOpenAI(messages, tools, controller.signal));
           if (!response.ok) {
-            throw failure(`模型请求失败（HTTP ${response.status}）。`,
+            const errorBody = await response.text().catch(() => '');
+            throw failure(`模型请求失败（HTTP ${response.status}）: ${errorBody}`,
               [408, 409, 429].includes(response.status) || response.status >= 500);
           }
           let text = '';
@@ -198,7 +199,9 @@ export class ModelPort {
                   line(pending.slice(0, end));
                   const width = pending[end] === '\r' && pending[end + 1] === '\n' ? 2 : 1;
                   pending = pending.slice(end + width);
+                  if (complete) break;
                 }
+                if (complete) break;
                 if (done) {
                   if (pending) line(pending);
                   line('');

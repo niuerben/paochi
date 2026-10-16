@@ -2,6 +2,7 @@ import { existsSync, readFileSync, statSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import type { Checkpoint, Run, RuntimeStorePort, Task, ToolExecution } from '@paochi/contracts';
+import { ModelPort } from '../../../infrastructure/src/model.js';
 // 严格遵守规范：测试超前于源码与依赖容缺原则，SearchAgent 必须由 runtime.ts 实现并导出
 import { SearchAgent } from '../../src/runtime.js';
 
@@ -26,7 +27,6 @@ class InMemoryRuntimeStore implements RuntimeStorePort {
       task = {
         id: taskId,
         sessionId: crypto.randomUUID(),
-        workflow: 'scan-opportunities',
         subject: { kind: 'conversation', id: crypto.randomUUID(), version: 0 },
         reason: 'vivo 校招探索',
         payload: {},
@@ -149,54 +149,90 @@ describe('SearchAgent: vivo 校招真实大模型端到端搜索与导出实弹�
   it(
     'SMOKE-AGENT-VIVO-01: 驱动真实大模型与 Playwright 探索 vivo 校招主页并成功导出 vivo.csv',
     async () => {
-      // 1. 获取并断言真实大模型配置环境
-      const apiKey = (process.env.MODEL_API_KEY || process.env.TEST_MODEL_API_KEY || '').trim();
-      const baseURL = process.env.MODEL_BASE_URL || process.env.TEST_MODEL_BASE_URL || 'https://api.deepseek.com';
-      const modelName = process.env.MODEL_NAME || process.env.TEST_MODEL_NAME || 'deepseek-chat';
+      // 1. 获取并断言真实大模型配置环境（一律使用 TEST_MODEL_* 前缀）
+      const apiKey = (process.env.TEST_MODEL_API_KEY || '').trim();
+      const baseURL = process.env.TEST_MODEL_BASE_URL || 'https://api.deepseek.com';
+      const modelName = process.env.TEST_MODEL_NAME || 'deepseek-chat';
+      const protocol = (process.env.TEST_MODEL_PROTOCOL || 'Response') as
+        | 'Response'
+        | 'Chat-Completetions'
+        | 'Anthropic Messeages';
 
       expect(
         apiKey,
-        '必须在 .env 中配置 MODEL_API_KEY (或 TEST_MODEL_API_KEY) 才能执行真实大模型实弹冒烟测试',
+        '必须在 .env 中配置 TEST_MODEL_API_KEY 才能执行真实大模型实弹冒烟测试',
       ).toBeTruthy();
 
-      // 2. 依赖注入：测试端自建内存 Store 实例并注入被测 Agent
+      // 2. 依赖注入：测试端自建内存 Store 实例
       const store: RuntimeStorePort = new InMemoryRuntimeStore();
 
-      // 3. 实例化 SearchAgent 被测类（显式注入 store 与外设依赖）
+      // 3. 编写严谨明确的系统提示词 (System Prompt) 与第一次询问 (First Inquiry)
+      const systemPrompt = `你是一个自动化求职智能体。
+你的职责是使用浏览器工具获取真实招聘页面中的岗位信息，并将其导出为 CSV 文件。
+请务必遵循以下规则：
+1. 严禁凭空捏造数据，所有职位必须从真实页面快照（getJobPage）中解析获取；
+2. 遵循“进入首页 -> 寻找校园招聘入口 -> 翻页抓取岗位列表 -> 导出数据”的闭环流程；
+3. 数据提取完毕后，必须将结果写入指定的 CSV 文件中。`;
+
+      const firstInquiry = `请从 vivo 校园招聘官网首页（https://hr-campus.vivo.com/）开始查找，检索校园招聘职位列表，提取岗位名称、工作地点、招聘类别及投递链接，并导出至 ${targetCsvPath}。`;
+
+      // 4. 准备初始 Task 实体（遵守 taskSchema，绝不私造不存在字段）
+      const taskId = crypto.randomUUID();
+      const now = new Date().toISOString();
+      const initialTask: Task = {
+        id: taskId,
+        version: 1,
+        createdAt: now,
+        updatedAt: now,
+        sessionId: crypto.randomUUID(),
+        subject: { kind: 'conversation', id: crypto.randomUUID(), version: 0 },
+        reason: 'vivo 校招检索与导出',
+        payload: {
+          systemPrompt,
+          inquiry: firstInquiry,
+          targetUrl: 'https://hr-campus.vivo.com/',
+          outputFile: targetCsvPath,
+        },
+        dedupeKey: `vivo-${taskId}`,
+        status: 'QUEUED',
+        generation: 0,
+        attempts: 0,
+      };
+      (store as InMemoryRuntimeStore).seedTask(initialTask);
+
+      // 5. 初始化大模型通信端口 (ModelPort)
+      const model = new ModelPort({
+        protocol,
+        base_url: baseURL,
+        api_key: apiKey,
+        model: modelName,
+        timeout: 60000,
+      });
+
+      // 6. 实例化被测 SearchAgent（严格对齐 AgentRuntimeDependencies 纯依赖注入，杜绝外设泄漏）
       const agent = new SearchAgent({
         store,
-        model: {
-          apiKey,
-          baseURL,
-          model: modelName,
+        model,
+        runtimePolicy: {
+          maxRunDurationMs: 180000,
         },
-        browser: {
-          headless: true,
-          channel: 'chrome',
-        },
-        timeoutMs: 180000,
       });
 
-      console.log(`[Smoke Agent] 开始驱动真实大模型 (${modelName}) 访问 vivo 招聘并检索岗位...`);
+      console.log(`[Smoke Agent] 启动 AgentRuntime 标准生命周期：认领并执行任务 (大模型: ${modelName})...`);
 
-      // 4. 驱动端到端岗位搜索与落盘
-      const result = await agent.run({
-        targetUrl: 'https://hr-campus.vivo.com/',
-        goal: '检索 vivo 校园招聘岗位，提取岗位名称、地点、类别及投递链接，并导出为 CSV 表格',
-        outputFile: targetCsvPath,
-      });
+      // 7. 严格执行 AgentRuntime 标准生命周期模板 (claim -> run)
+      const { run } = await agent.claim(taskId);
+      const result = await agent.run(run.id);
 
-      // 5. 验证执行结果状态
-      expect(result.status, 'SearchAgent 执行状态必须为 SUCCEEDED 或 SUCCESS').toMatch(/^(SUCCEEDED|SUCCESS)$/);
+      // 8. 验证执行终态
+      expect(result.status, 'SearchAgent 执行状态必须达到 SUCCEEDED').toBe('SUCCEEDED');
 
-      // 6. 验证存储端口：任务与执行检查点被完整持久化到测试注入的 Store
-      if (result.taskId) {
-        const savedTask = await store.getTask(result.taskId);
-        expect(savedTask, '底层 Store 必须能够查询到持久化的 Task 实体').toBeDefined();
-        expect(savedTask?.status, '底层 Task 状态必须达到 SUCCEEDED 终态').toBe('SUCCEEDED');
-      }
+      // 9. 验证持久化：任务实体达到终态
+      const savedTask = await store.getTask(taskId);
+      expect(savedTask, '底层 Store 必须能够查询到持久化的 Task 实体').toBeDefined();
+      expect(savedTask?.status, '底层 Task 状态必须达到 SUCCEEDED 终态').toBe('SUCCEEDED');
 
-      // 7. 坚硬断言：验证 vivo.csv 真实产物落盘
+      // 10. 坚硬断言：验证 vivo.csv 真实产物落盘
       expect(existsSync(targetCsvPath), `目标产物文件必须成功落盘至 ${targetCsvPath}`).toBe(true);
 
       const fileStats = statSync(targetCsvPath);

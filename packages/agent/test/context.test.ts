@@ -5,24 +5,16 @@ import {
   type Evidence,
   type Message,
   type Session,
-  type ContextInput,
-  type ContextOutput,
-  type buildContext as BuildContextContract,
   taskSchema,
   profileSchema,
   evidenceSchema,
   messageSchema,
   sessionSchema,
-  contextInputSchema,
-  contextOutputSchema,
 } from '@paochi/contracts';
-import { buildContext } from '../src/context.js';
+import { Context } from '../src/context.js';
 
 // AC-RUNTIME-13 测试验收标准上限
 const MAX_CHARS_CRITERIA = 26000;
-
-// 静态强校验：引入的实现函数必须精确匹配契约类型 BuildContextContract
-const _assertExactMatch: BuildContextContract = buildContext;
 
 describe('Context: 字符串超限裁剪与保真测试集 (AC-RUNTIME-13)', () => {
   const at = '2026-10-09T12:00:00Z';
@@ -73,23 +65,28 @@ describe('Context: 字符串超限裁剪与保真测试集 (AC-RUNTIME-13)', () 
       }),
     );
 
-    // 调用 Codex 待实现的纯函数
-    const result = buildContext({
+    const ctx = new Context({
       task: baseTask,
       profile: baseProfile,
       evidences: massiveEvidences,
       messages: [],
       session: baseSession,
     });
+    const messages = ctx.compactContext();
 
-    // 1. 硬性长度上限：数据块必须 <= MAX_CHARS_CRITERIA (26,000) 字符
-    expect(result.context.length).toBeLessThanOrEqual(MAX_CHARS_CRITERIA);
+    // 1. 硬性长度上限：消息总字符必须 <= MAX_CHARS_CRITERIA (26,000) 字符
+    const totalChars = messages.reduce(
+      (acc, m) => acc + (typeof m.content === 'string' ? m.content.length : 0),
+      0,
+    );
+    expect(totalChars).toBeLessThanOrEqual(MAX_CHARS_CRITERIA);
 
     // 2. 淘汰顺序验证：由于总长超限，最旧的证据（编号 0）必须被整条弹出
-    expect(result.context).not.toContain('[证据编号-0]');
+    const serialized = JSON.stringify(messages);
+    expect(serialized).not.toContain('[证据编号-0]');
 
-    // 3. 结构完整性：产出的 context 必须是非空有效文本
-    expect(result.context.length).toBeGreaterThan(0);
+    // 3. 结构完整性：产出的 messages 必须非空
+    expect(messages.length).toBeGreaterThan(0);
   });
 
   // TC-02: 撤销证据硬隔离
@@ -110,18 +107,19 @@ describe('Context: 字符串超限裁剪与保真测试集 (AC-RUNTIME-13)', () 
       revoked: true,
     });
 
-    // 调用 Codex 实现
-    const result = buildContext({
+    const ctx = new Context({
       task: baseTask,
       profile: baseProfile,
       evidences: [validEvidence, revokedEvidence],
       messages: [],
       session: baseSession,
     });
+    const messages = ctx.getContext();
+    const serialized = JSON.stringify(messages);
 
     // 真正断言：必须包含有效证据，绝对不能包含作废证据
-    expect(result.context).toContain('真实有效的工作经历：3年前端开发');
-    expect(result.context).not.toContain('已作废的旧信息：期望薪资 100k');
+    expect(serialized).toContain('真实有效的工作经历：3年前端开发');
+    expect(serialized).not.toContain('已作废的旧信息：期望薪资 100k');
   });
 
   // TC-03: 对话保护固定窗口
@@ -136,19 +134,20 @@ describe('Context: 字符串超限裁剪与保真测试集 (AC-RUNTIME-13)', () 
       }),
     );
 
-    // 调用 Codex 实现
-    const result = buildContext({
+    const ctx = new Context({
       task: baseTask,
       profile: baseProfile,
       evidences: [],
       messages: historyMessages,
       session: baseSession,
     });
+    const messages = ctx.getContext();
+    const serialized = JSON.stringify(messages);
 
     // 真正断言：保留最新 12 条（第 19 ~ 30 条），更早的第 1 条不得存在于明文窗口
-    expect(result.context).toContain('第 30 句对话内容');
-    expect(result.context).toContain('第 19 句对话内容');
-    expect(result.context).not.toContain('第 1 句对话内容');
+    expect(serialized).toContain('第 30 句对话内容');
+    expect(serialized).toContain('第 19 句对话内容');
+    expect(serialized).not.toContain('第 1 句对话内容');
   });
 
   // TC-04: 会话摘要游标单调递增
@@ -159,16 +158,17 @@ describe('Context: 字符串超限裁剪与保真测试集 (AC-RUNTIME-13)', () 
       summaryThrough: 15,
     });
 
-    const result = buildContext({
+    const ctx = new Context({
       task: baseTask,
       profile: baseProfile,
       evidences: [],
       messages: [],
       session: progressedSession,
     });
+    const messages = ctx.getContext();
 
-    // 真正断言：生成的 context 文本中必须忠实包含当前游标信息 (方案 A: 纯文本匹配，不预设 JSON 顶层键名)
-    expect(result.context).toContain('15');
+    // 真正断言：生成的 messages 文本中必须忠实包含当前游标信息
+    expect(JSON.stringify(messages)).toContain('15');
 
     // 业务逻辑规则断言：更新的游标小于等于当前游标均属非法
     const invalidThrough = 10;
@@ -180,18 +180,16 @@ describe('Context: 字符串超限裁剪与保真测试集 (AC-RUNTIME-13)', () 
 
   // TC-05: 实体版本只读防篡改
   it('TC-05: 实体版本号仅作为只读快照注入，大模型参数无权自增伪造版本号', () => {
-    const result = buildContext({
+    const ctx = new Context({
       task: baseTask,
       profile: baseProfile,
       evidences: [],
       messages: [],
       session: baseSession,
     });
+    const messages = ctx.getContext();
 
-    // 真正断言：context 中的 profileVersion 必须精准等于实体当前版本 3
-    expect(result.profileVersion).toBe(3);
-
-    // 真正断言：生成的 context 文本中必须包含当前画像的版本号 3 (方案 A: 纯文本匹配)
-    expect(result.context).toContain('3');
+    // 真正断言：生成的 messages 文本中必须包含当前画像的版本号 3
+    expect(JSON.stringify(messages)).toContain('3');
   });
 });

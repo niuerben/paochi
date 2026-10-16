@@ -46,7 +46,23 @@ async function detectTakeover(page: Page, forbidden = false): Promise<GetJobPage
 
 async function captureSnapshot(session: Session, pageRef: string): Promise<GetJobPageOutput> {
   const { page } = session;
-  const handles = await page.$$('a[href], button, input, select, textarea, [role], [contenteditable="true"], [tabindex]');
+  // SPA 常以 div/span 绑定点击事件，结合可见样式识别最内层的交互节点。
+  const marker = `paochi-${randomUUID()}`;
+  await page.evaluate((attribute) => {
+    for (const node of document.querySelectorAll<HTMLElement>('body *')) {
+      if (['SCRIPT', 'STYLE', 'LINK', 'META'].includes(node.tagName)) continue;
+      if (getComputedStyle(node).cursor !== 'pointer' && !node.hasAttribute('onclick')) continue;
+      if (!node.getClientRects().length || !node.textContent?.trim()) continue;
+      if (node.parentElement && getComputedStyle(node.parentElement).cursor === 'pointer' && !node.hasAttribute('onclick')) continue;
+      const nested = Array.from(node.children).some((child) =>
+        getComputedStyle(child).cursor === 'pointer' && child.textContent?.trim() === node.textContent?.trim());
+      if (!nested) node.setAttribute(attribute, '');
+    }
+  }, marker);
+  const handles = await page.$$(`a[href], button, input, select, textarea, [role], [contenteditable="true"], [tabindex], [${marker}]`);
+  await page.evaluate((attribute) => {
+    for (const node of document.querySelectorAll(`[${attribute}]`)) node.removeAttribute(attribute);
+  }, marker);
   const elements: Extract<GetJobPageOutput, { status: 'SUCCESS' }>['elements'] = [];
   const references: Session['elements'] = new Map();
   let truncated = false;
@@ -80,10 +96,12 @@ async function captureSnapshot(session: Session, pageRef: string): Promise<GetJo
           ...(node instanceof HTMLAnchorElement ? { href: node.href } : {}),
         };
       });
+      if (!['button', 'link', 'textbox', 'checkbox', 'radio', 'combobox', 'tab', 'menuitem', 'option', 'switch', 'slider', 'spinbutton'].includes(data.role)) continue;
+      if (data.label.length > 300) truncated = true;
       const href = data.href ? applicationUrlSchema.safeParse(data.href) : undefined;
       const elementRef = randomUUID();
       const { href: ignoredHref, ...fields } = data;
-      elements.push({ elementRef, ...fields, ...(href?.success ? { href: href.data } : {}) });
+      elements.push({ elementRef, ...fields, label: fields.label.slice(0, 300), ...(href?.success ? { href: href.data } : {}) });
       references.set(elementRef, handle);
     }
     const title = await page.title();
@@ -134,6 +152,12 @@ export async function getJobPage(input: GetJobPageInput): Promise<GetJobPageOutp
         waitUntil: 'domcontentloaded', timeout: Math.max(1, deadline - Date.now()),
       });
       forbidden = response?.status() === 403;
+      if (!forbidden) {
+        await page.waitForFunction(() => Boolean(document.body?.innerText.trim()), undefined,
+          { timeout: Math.max(1, deadline - Date.now()) });
+        await page.waitForLoadState('networkidle', { timeout: Math.min(3000, Math.max(1, deadline - Date.now())) })
+          .catch(() => {});
+      }
     } else {
       pageRef = options.pageRef;
       session = sessions.get(pageRef);
@@ -148,6 +172,9 @@ export async function getJobPage(input: GetJobPageInput): Promise<GetJobPageOutp
         else if (options.action === 'FILL') await element.fill(options.value);
         else await element.setChecked(options.checked);
         await session.page.waitForLoadState('domcontentloaded');
+        if (options.action === 'CLICK') {
+          await session.page.waitForLoadState('networkidle', { timeout: 3000 }).catch(() => {});
+        }
       }
     }
     const takeover = await detectTakeover(session.page, forbidden);
