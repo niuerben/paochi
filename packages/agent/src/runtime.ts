@@ -1,6 +1,4 @@
 import { createHash, randomUUID } from 'node:crypto';
-import { ToolRegistry } from './tools.js';
-import { getJobPage, exportJobs } from '../../infrastructure/src/browser.js';
 import {
   claimInputSchema,
   claimOutputSchema,
@@ -13,8 +11,6 @@ import {
   checkpointSchema,
   toolExecutionSchema,
   exportJobsOutputSchema,
-  exportJobsInputSchema,
-  browserToolSpecs,
   getJobPageOutputSchema,
   runtimePolicy,
   type RuntimePolicy,
@@ -286,7 +282,10 @@ export class AgentRuntime {
           snapshots.set(index, snapshot.data);
           latestPage.set(snapshot.data.pageRef, index);
         }
-      } catch { /* 非页面工具回执原样保留。 */ }
+      } catch (error) {
+        if (!(error instanceof SyntaxError)) throw error;
+        // 非 JSON 工具回执原样保留，不隐藏实现或契约错误。
+      }
     });
     const history = checkpoint.messages.map((message, index) => {
       const snapshot = snapshots.get(index);
@@ -445,28 +444,8 @@ export class SearchAgent extends AgentRuntime {
   private readonly searchDeps: AgentRuntimeDependencies;
 
   constructor(deps: AgentRuntimeDependencies) {
-    const tools = deps.tools ?? new ToolRegistry();
-    const registered = new Set(tools.getDefinitions().flatMap((definition) => {
-      if (!definition || typeof definition !== 'object') return [];
-      const fn = 'function' in definition ? definition.function : definition;
-      return fn && typeof fn === 'object' && 'name' in fn && typeof fn.name === 'string' ? [fn.name] : [];
-    }));
-    if (!registered.has('getJobPage')) {
-      tools.registryTool({
-        name: 'getJobPage', ...browserToolSpecs.getJobPage,
-        execute: async (input) => getJobPage(browserToolSpecs.getJobPage.input.parse(input)),
-      });
-    }
-    if (!registered.has('exportJobs')) {
-      tools.registryTool({
-        name: 'exportJobs', description: '将实际观察到的岗位导出为 CSV 或 JSON 文件，返回文件路径及实际写入条数。未观察到的可选字段应省略；salary 仅记录明确薪资，招聘类别和招聘人数写入 rawSnippet，不得当作薪资。',
-        input: exportJobsInputSchema, output: exportJobsOutputSchema, write: true,
-        execute: async (input) => exportJobs(exportJobsInputSchema.parse(input)),
-      });
-    }
-    const resolved = { ...deps, tools };
-    super(resolved);
-    this.searchDeps = resolved;
+    super(deps);
+    this.searchDeps = deps;
   }
 
   protected override async isTaskComplete(task: Task, checkpoint: Checkpoint): Promise<boolean> {

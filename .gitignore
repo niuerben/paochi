@@ -1,8 +1,50 @@
+# Dependencies & Build Outputs
 node_modules/
-data/
 dist/
 release/
-.env
 playwright-report/
 test-results/
 *.log
+
+# Spreadsheets, Tables & Test Export Data
+*.csv
+*.tsv
+*.xlsx
+*.xls
+*.parquet
+**/dev_result/*
+!**/dev_result/.gitkeep
+
+# Local Storage & Database Dumps
+data/
+*.sqlite
+*.sqlite3
+*.db
+*.db-journal
+*.db-wal
+*.dump
+
+# Environment Variables & Private Secrets
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.cert
+*.pfx
+*.p12
+
+# Temporary & Backup Files
+*.bak
+*.tmp
+*.swp
+*~
+
+# Operating System & IDE Metadata
+.DS_Store
+Thumbs.db
+.claude/
+.idea/
+.vscode/*
+!.vscode/extensions.json
+!.vscode/settings.json

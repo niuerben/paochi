@@ -1,4 +1,7 @@
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
+import { z } from 'zod';
 import {
   type Task,
   type Run,
@@ -14,7 +17,8 @@ import {
   toolExecutionSchema,
   runtimePolicy,
 } from '@paochi/contracts';
-import { AgentRuntime } from '../src/runtime.js';
+import { AgentRuntime, SearchAgent } from '../src/runtime.js';
+import { ToolRegistry } from '../src/tools.js';
 
 describe('AgentRuntime: 运行时执行中枢测试集', () => {
   const at = '2026-10-09T12:00:00Z';
@@ -527,5 +531,119 @@ describe('AgentRuntime: 运行时执行中枢测试集', () => {
     expect(runtime.runtimePolicy.maxModelCalls).toBe(10);
     expect(runtime.runtimePolicy.defaultLeaseMs).toBe(60_000);
     expect(runtime.runtimePolicy.maxToolCalls).toBe(8);
+  });
+
+  it('TC-SEARCH-01: 架构分层守卫：Agent 核心模块源码严禁反向依赖 infrastructure 外设实现', () => {
+    const runtimeSource = readFileSync(resolve(__dirname, '../src/runtime.ts'), 'utf-8');
+    const toolsSource = readFileSync(resolve(__dirname, '../src/tools.ts'), 'utf-8');
+    const contextSource = readFileSync(resolve(__dirname, '../src/context.ts'), 'utf-8');
+
+    // 严禁包含对 infrastructure 的深层跨包相对路径引用
+    expect(runtimeSource).not.toMatch(/from\s+['"][^'"]*infrastructure/);
+    expect(toolsSource).not.toMatch(/from\s+['"][^'"]*infrastructure/);
+    expect(contextSource).not.toMatch(/from\s+['"][^'"]*infrastructure/);
+  });
+
+  it('TC-SEARCH-02: 纯依赖注入规范：SearchAgent 必须直接消费注入的 ToolRegistry，禁止在内部反射反查或篡改外部工具', () => {
+    const tools = new ToolRegistry();
+    const customTool = {
+      name: 'custom_inspect',
+      description: '检查页面信息',
+      input: z.object({ url: z.string() }),
+      output: z.object({ ok: z.boolean() }),
+      write: false,
+      execute: async () => ({ ok: true }),
+    };
+    tools.registryTool(customTool);
+
+    const initialDefs = tools.getDefinitions();
+    expect(initialDefs.length).toBe(1);
+
+    const dummyStore: any = {};
+    const dummyModel: any = { callModel: async () => ({}) };
+
+    // 实例化 SearchAgent
+    const agent = new SearchAgent({
+      store: dummyStore,
+      model: dummyModel,
+      tools,
+    });
+
+    expect(agent).toBeInstanceOf(SearchAgent);
+    expect(agent).toBeInstanceOf(AgentRuntime);
+    // 验证 SearchAgent 没有背着外部偷偷向 tools 插入未声明的工具，保持入参工具无副作用
+    expect(tools.getDefinitions().length).toBe(1);
+    expect((tools.getDefinitions()[0] as any).function.name).toBe('custom_inspect');
+  });
+
+  it('TC-SEARCH-03: 终态判定：当且仅当模型产出 exportJobs 成功回执且包含有效条数时判定达成', async () => {
+    const task = createTaskFixture();
+    const run = createRunFixture(task.id);
+    const callId = 'call-export-1';
+
+    let savedStatus: Task['status'] | undefined;
+    const storeStub: RuntimeStorePort = {
+      claimTask: async () => ({ task, run }),
+      renewLease: async () => {},
+      getTask: async () => ({ ...task, status: 'RUNNING' }),
+      getRun: async () => ({ ...run, status: 'RUNNING' }),
+      getLatestRun: async () => run,
+      saveCheckpoint: async () => {},
+      getLatestCheckpoint: async () => undefined,
+      getToolExecution: async (taskId, cId) => {
+        if (taskId === task.id && cId === callId) {
+          return toolExecutionSchema.parse({
+            id: crypto.randomUUID(),
+            version: 1,
+            createdAt: at,
+            updatedAt: at,
+            taskId: task.id,
+            callId,
+            name: 'exportJobs',
+            inputHash: 'dummy-hash',
+            result: {
+              status: 'SUCCESS',
+              filePath: '/dev_result/vivo.csv',
+              fileName: 'vivo.csv',
+              format: 'csv',
+              count: 10,
+            },
+          });
+        }
+        return undefined;
+      },
+      saveToolExecution: async () => {},
+      commitTask: async (_tId, _rId, status) => {
+        savedStatus = status;
+      },
+    };
+
+    const modelStub: any = {
+      callModel: async () => ({
+        tool_calls: [{ id: callId, name: 'exportJobs', arguments: '{}' }],
+      }),
+    };
+
+    const toolsStub: ToolRegistryPort = {
+      getDefinitions: () => [{ name: 'exportJobs' }],
+      execute: async () => ({
+        status: 'SUCCESS',
+        filePath: '/dev_result/vivo.csv',
+        fileName: 'vivo.csv',
+        format: 'csv',
+        count: 10,
+      }),
+      registryTool: () => {},
+    };
+
+    const agent = new SearchAgent({
+      store: storeStub,
+      model: modelStub,
+      tools: toolsStub,
+    });
+
+    const result = await agent.run(run.id);
+    expect(result.status).toBe('SUCCEEDED');
+    expect(savedStatus).toBe('SUCCEEDED');
   });
 });

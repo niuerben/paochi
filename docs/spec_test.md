@@ -52,6 +52,10 @@
 | **TC-05** | 按 Checkpoint 阶段精准恢复 | `resume` 恢复执行时按 Phase 精准分流；若检查点已到达 `DONE` 终态，仅校验结果，**绝不重复调用大模型**。 | AC-RUNTIME-06<br>`checkpointSchema.phase` |
 | **TC-06** | 代次并发写屏障 | `run` 遭遇代次冲突（当前 Run 的 generation 滞后于数据库任务最新 generation）时，触发写屏障阻断执行，防止过期写入。 | AC-RUNTIME-07<br>`taskSchema.generation` |
 | **TC-07** | 预算边界与熔断重排 | 边界值测试：按 `runtimePolicy` 预算硬上限（5 次模型调用、8 次工具调用）推进，超限一次立刻熔断置回 `QUEUED` 并释放租约，Run 状态置为 `INTERRUPTED`。 | AC-RUNTIME-08<br>`taskSchema.status` |
+| **TC-08** | 配额策略按需覆盖 | 实例化 `AgentRuntime` 时支持通过 `deps.runtimePolicy` 覆盖最大模型调用数、默认租约时长等策略，未覆盖的字段保持默认基线。 | `runtimePolicy`<br>`AgentRuntimeDependencies` |
+| **TC-SEARCH-01** | 架构分层守卫：禁止反向依赖外设 | 断言 `packages/agent/src` 内部所有源码文件正文严禁出现任何跨模块深层相对路径（如 `infrastructure`），守护 Agent 核心层六边形架构边界。 | `docs/spec_contracts.md`<br>规则 2 |
+| **TC-SEARCH-02** | 工具纯依赖注入规范 | `SearchAgent` 必须纯粹消费通过 `deps.tools` 注入的 `ToolRegistryPort` 实例，禁止在构造函数内反射反查或篡改外部工具，保持入参无副作用。 | `AgentRuntimeDependencies`<br>`ToolRegistryPort` |
+| **TC-SEARCH-03** | 搜索完成终态判定 | 当大模型发起 `exportJobs` 调用且底层存储存在对应执行回执（`status === 'SUCCESS'` 且导出行数 `count > 0`）时，`SearchAgent` 判定业务目标达成并提交终态。 | `exportJobsOutputSchema`<br>`SearchAgent.isTaskComplete` |
 
 ### 2.3 浏览器交互工具契约测试集 (`packages/contracts/test/browser-tools.test.ts`)
 

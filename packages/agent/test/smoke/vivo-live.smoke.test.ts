@@ -2,7 +2,10 @@ import { existsSync, readFileSync, statSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import type { Checkpoint, Run, RuntimeStorePort, Task, ToolExecution } from '@paochi/contracts';
+import { browserToolSpecs, exportJobsInputSchema, exportJobsOutputSchema } from '@paochi/contracts';
 import { ModelPort } from '../../../infrastructure/src/model.js';
+import { getJobPage, exportJobs } from '../../../infrastructure/src/browser.js';
+import { ToolRegistry } from '../../src/tools.js';
 // 严格遵守规范：测试超前于源码与依赖容缺原则，SearchAgent 必须由 runtime.ts 实现并导出
 import { SearchAgent } from '../../src/runtime.js';
 
@@ -209,10 +212,27 @@ describe('SearchAgent: vivo 校招真实大模型端到端搜索与导出实弹�
         timeout: 60000,
       });
 
-      // 6. 实例化被测 SearchAgent（严格对齐 AgentRuntimeDependencies 纯依赖注入，杜绝外设泄漏）
+      // 6. 初始化并装配工具调度网关 (ToolRegistryPort)
+      const tools = new ToolRegistry();
+      tools.registryTool({
+        name: 'getJobPage',
+        ...browserToolSpecs.getJobPage,
+        execute: async (input) => getJobPage(browserToolSpecs.getJobPage.input.parse(input)),
+      });
+      tools.registryTool({
+        name: 'exportJobs',
+        description: '将实际观察到的岗位导出为 CSV 或 JSON 文件，返回文件路径及实际写入条数。未观察到的可选字段应省略；salary 仅记录明确薪资，招聘类别和招聘人数写入 rawSnippet，不得当作薪资。',
+        input: exportJobsInputSchema,
+        output: exportJobsOutputSchema,
+        write: true,
+        execute: async (input) => exportJobs(exportJobsInputSchema.parse(input)),
+      });
+
+      // 7. 实例化被测 SearchAgent（严格对齐 AgentRuntimeDependencies 纯依赖注入，杜绝外设泄漏）
       const agent = new SearchAgent({
         store,
         model,
+        tools,
         runtimePolicy: {
           maxRunDurationMs: 180000,
         },
@@ -220,19 +240,19 @@ describe('SearchAgent: vivo 校招真实大模型端到端搜索与导出实弹�
 
       console.log(`[Smoke Agent] 启动 AgentRuntime 标准生命周期：认领并执行任务 (大模型: ${modelName})...`);
 
-      // 7. 严格执行 AgentRuntime 标准生命周期模板 (claim -> run)
+      // 8. 严格执行 AgentRuntime 标准生命周期模板 (claim -> run)
       const { run } = await agent.claim(taskId);
       const result = await agent.run(run.id);
 
-      // 8. 验证执行终态
+      // 9. 验证执行终态
       expect(result.status, 'SearchAgent 执行状态必须达到 SUCCEEDED').toBe('SUCCEEDED');
 
-      // 9. 验证持久化：任务实体达到终态
+      // 10. 验证持久化：任务实体达到终态
       const savedTask = await store.getTask(taskId);
       expect(savedTask, '底层 Store 必须能够查询到持久化的 Task 实体').toBeDefined();
       expect(savedTask?.status, '底层 Task 状态必须达到 SUCCEEDED 终态').toBe('SUCCEEDED');
 
-      // 10. 坚硬断言：验证 vivo.csv 真实产物落盘
+      // 11. 坚硬断言：验证 vivo.csv 真实产物落盘
       expect(existsSync(targetCsvPath), `目标产物文件必须成功落盘至 ${targetCsvPath}`).toBe(true);
 
       const fileStats = statSync(targetCsvPath);
