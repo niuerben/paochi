@@ -38,6 +38,7 @@ packages/contracts/src/
 | **快照接口** | `SnapshotStorePort` | 4 个确定方法 | - | 提供画像/证据/会话/消息业务数据快照 |
 | **浏览器交互函数** | `getJobPage` | `GetJobPageInput` | `GetJobPageOutput` | 页面原子交互与语义快照探索唯一契约函数 (供 Agent Tool 直接接通) (`infrastructure/browser.ts`) |
 | **岗位导出函数** | `exportJobs` | `ExportJobsInput` | `ExportJobsOutput` | 岗位数据导出唯一契约函数 (`infrastructure/browser.ts`) |
+| **网络搜索函数** | `webSearch` | `WebSearchInput` | `WebSearchOutput` | 互联网公开网页检索唯一契约函数 (`infrastructure/browser.ts`) |
 
 ---
 

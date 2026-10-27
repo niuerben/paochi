@@ -2,7 +2,7 @@ import { existsSync, readFileSync, statSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import type { Checkpoint, Run, RuntimeStorePort, Task, ToolExecution } from '@paochi/contracts';
-import { browserToolSpecs, exportJobsInputSchema, exportJobsOutputSchema } from '@paochi/contracts';
+import { browserToolSpecs } from '@paochi/contracts';
 import { ModelPort } from '../../../infrastructure/src/model.js';
 import { getJobPage, exportJobs } from '../../../infrastructure/src/browser.js';
 import { ToolRegistry } from '../../src/tools.js';
@@ -169,15 +169,8 @@ describe('SearchAgent: vivo 校招真实大模型端到端搜索与导出实弹�
       // 2. 依赖注入：测试端自建内存 Store 实例
       const store: RuntimeStorePort = new InMemoryRuntimeStore();
 
-      // 3. 编写严谨明确的系统提示词 (System Prompt) 与第一次询问 (First Inquiry)
-      const systemPrompt = `你是一个自动化求职智能体。
-你的职责是使用浏览器工具获取真实招聘页面中的岗位信息，并将其导出为 CSV 文件。
-请务必遵循以下规则：
-1. 严禁凭空捏造数据，所有职位必须从真实页面快照（getJobPage）中解析获取；
-2. 遵循“进入首页 -> 寻找校园招聘入口 -> 翻页抓取岗位列表 -> 导出数据”的闭环流程；
-3. 数据提取完毕后，必须将结果写入指定的 CSV 文件中。`;
-
-      const firstInquiry = `请从 vivo 校园招聘官网首页（https://hr-campus.vivo.com/）开始查找，检索校园招聘职位列表，提取岗位名称、工作地点、招聘类别及投递链接，并导出至 ${targetCsvPath}。`;
+      // 3. 编写用户第一次询问 (First Inquiry)，自然表达目标，不微观干预操作
+      const firstInquiry = `请从 vivo 校园招聘官网首页（https://hr-campus.vivo.com/）查找 Agent 实习岗位，提取岗位名称、工作地点、招聘类别及投递链接，并导出至 ${targetCsvPath}。`;
 
       // 4. 准备初始 Task 实体（遵守 taskSchema，绝不私造不存在字段）
       const taskId = crypto.randomUUID();
@@ -189,9 +182,8 @@ describe('SearchAgent: vivo 校招真实大模型端到端搜索与导出实弹�
         updatedAt: now,
         sessionId: crypto.randomUUID(),
         subject: { kind: 'conversation', id: crypto.randomUUID(), version: 0 },
-        reason: 'vivo 校招检索与导出',
+        reason: 'vivo Agent 实习岗位检索与导出',
         payload: {
-          systemPrompt,
           inquiry: firstInquiry,
           targetUrl: 'https://hr-campus.vivo.com/',
           outputFile: targetCsvPath,
@@ -221,11 +213,8 @@ describe('SearchAgent: vivo 校招真实大模型端到端搜索与导出实弹�
       });
       tools.registryTool({
         name: 'exportJobs',
-        description: '将实际观察到的岗位导出为 CSV 或 JSON 文件，返回文件路径及实际写入条数。未观察到的可选字段应省略；salary 仅记录明确薪资，招聘类别和招聘人数写入 rawSnippet，不得当作薪资。',
-        input: exportJobsInputSchema,
-        output: exportJobsOutputSchema,
-        write: true,
-        execute: async (input) => exportJobs(exportJobsInputSchema.parse(input)),
+        ...browserToolSpecs.exportJobs,
+        execute: async (input) => exportJobs(browserToolSpecs.exportJobs.input.parse(input)),
       });
 
       // 7. 实例化被测 SearchAgent（严格对齐 AgentRuntimeDependencies 纯依赖注入，杜绝外设泄漏）
@@ -235,6 +224,8 @@ describe('SearchAgent: vivo 校招真实大模型端到端搜索与导出实弹�
         tools,
         runtimePolicy: {
           maxRunDurationMs: 180000,
+          maxModelCalls: 15,
+          maxToolCalls: 20,
         },
       });
 
@@ -243,6 +234,19 @@ describe('SearchAgent: vivo 校招真实大模型端到端搜索与导出实弹�
       // 8. 严格执行 AgentRuntime 标准生命周期模板 (claim -> run)
       const { run } = await agent.claim(taskId);
       const result = await agent.run(run.id);
+
+      console.log('[Smoke Agent] 执行返回:', {
+        status: result.status,
+        error: result.run.error,
+        modelCalls: result.run.modelCalls,
+        toolCalls: result.run.toolCalls,
+        phase: result.checkpoint?.phase,
+        messagesCount: result.checkpoint?.messages.length,
+      });
+      console.log('[Smoke Agent] 检查点最近历史消息:');
+      for (const msg of result.checkpoint?.messages.slice(-6) ?? []) {
+        console.log(`- [${msg.role}] ${typeof msg.content === 'string' ? msg.content.slice(0, 300) : JSON.stringify(msg.tool_calls || msg.content)}`);
+      }
 
       // 9. 验证执行终态
       expect(result.status, 'SearchAgent 执行状态必须达到 SUCCEEDED').toBe('SUCCEEDED');

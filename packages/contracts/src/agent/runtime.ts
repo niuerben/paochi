@@ -165,7 +165,7 @@ export type RuntimePolicy = typeof runtimePolicy;
 
 export interface AgentRuntimeDependencies {
   store: RuntimeStorePort;
-  model: ModelPort;
+  model: Pick<ModelPort, 'callModel'> | ModelPort;
   tools?: ToolRegistryPort;
   runtimePolicy?: Partial<RuntimePolicy>;
 }

@@ -25,7 +25,7 @@ export const jobSearchInputSchema = z.object({
   pages: z.number().int().min(1).max(10).default(1),
   limit: z.number().int().min(1).max(100).default(30),
 });
-export type JobSearchInput = z.infer<typeof jobSearchInputSchema>;
+export type JobSearchInput = z.input<typeof jobSearchInputSchema>;
 
 /**
  * 浏览器搜索执行出参契约
@@ -81,7 +81,7 @@ export const getJobPageInputSchema = z.discriminatedUnion('action', [
     checked: z.boolean(),
   }),
 ]);
-export type GetJobPageInput = z.infer<typeof getJobPageInputSchema>;
+export type GetJobPageInput = z.input<typeof getJobPageInputSchema>;
 
 /**
  * 岗位页面交互与探索出参契约 (getJobPageOutputSchema)
@@ -136,7 +136,7 @@ export const exportJobsInputSchema = z.object({
   exportDir: z.string().trim().min(1).optional(),
   outputPath: z.string().trim().min(1).optional(),
 });
-export type ExportJobsInput = z.infer<typeof exportJobsInputSchema>;
+export type ExportJobsInput = z.input<typeof exportJobsInputSchema>;
 
 export const exportJobsOutputSchema = z.discriminatedUnion('status', [
   z.object({
@@ -155,4 +155,55 @@ export const exportJobsOutputSchema = z.discriminatedUnion('status', [
 export type ExportJobsOutput = z.infer<typeof exportJobsOutputSchema>;
 
 export type exportJobs = (input: ExportJobsInput) => Promise<ExportJobsOutput>;
+
+/**
+ * 网页搜索引擎检索结果项契约
+ */
+export const webSearchResultItemSchema = z.object({
+  title: z.string().trim().min(1).max(500),
+  url: applicationUrlSchema,
+  snippet: z.string().trim().default(''),
+});
+export type WebSearchResultItem = z.infer<typeof webSearchResultItemSchema>;
+
+/**
+ * 网页搜索引擎检索入参契约
+ */
+export const webSearchInputSchema = z.object({
+  query: z.string().trim().min(1).max(200),
+  limit: z.number().int().min(1).max(50).default(10),
+});
+export type WebSearchInput = z.input<typeof webSearchInputSchema>;
+
+/**
+ * 网页搜索引擎检索出参契约
+ */
+export const webSearchOutputSchema = z.discriminatedUnion('status', [
+  z.object({
+    status: z.literal('SUCCESS'),
+    query: z.string().trim().min(1),
+    results: z.array(webSearchResultItemSchema),
+    total: z.number().int().min(0).optional(),
+  }),
+  z.object({
+    status: z.literal('NEED_TAKEOVER'),
+    reason: z.enum(['QR_LOGIN_REQUIRED', 'SLIDER_CAPTCHA', 'SMS_VERIFICATION', 'SECURITY_CHECK']),
+    message: z.string(),
+    takeoverUrl: applicationUrlSchema.optional(),
+  }),
+  z.object({
+    status: z.literal('TIMED_OUT'),
+    error: z.string().min(1),
+  }),
+  z.object({
+    status: z.literal('FAILED'),
+    error: z.string().min(1),
+  }),
+]);
+export type WebSearchOutput = z.infer<typeof webSearchOutputSchema>;
+
+/**
+ * webSearch 唯一函数签名契约 (方便 Tool Registry 与 Agent 工具调用直接接通，零别名)
+ */
+export type webSearch = (input: WebSearchInput) => Promise<WebSearchOutput>;
 

@@ -7,6 +7,8 @@ import {
 import {
   exportJobsInputSchema,
   exportJobsOutputSchema,
+  webSearchInputSchema,
+  webSearchOutputSchema,
 } from '../src/infrastructure/browser.js';
 
 describe('browserToolSpecs: getJobPage 工具契约与入参出参校验测试集', () => {
@@ -230,5 +232,147 @@ describe('exportJobs: 岗位数据导出契约与入参出参校验测试集', (
         status: 'FAILED',
       }).success
     ).toBe(false);
+  });
+
+  it('TC-EXP-CONTRACT-03: browserToolSpecs.exportJobs 元信息完备且与独立函数严格对齐 (One Tool = One Function)', () => {
+    const exportTool = browserToolSpecs.exportJobs;
+    expect(exportTool.description).toContain('导出');
+    expect(exportTool.description).toContain('CSV 或 JSON');
+    expect(exportTool.write).toBe(true);
+    expect(exportTool.input).toBe(exportJobsInputSchema);
+    expect(exportTool.output).toBe(exportJobsOutputSchema);
+
+    // 校验 browserToolResultSchema 包装
+    const resultSchema = browserToolResultSchema('exportJobs');
+    expect(
+      resultSchema.safeParse({
+        status: 'SUCCESS',
+        filePath: '/path/to/vivo.csv',
+        fileName: 'vivo.csv',
+        format: 'csv',
+        count: 10,
+      }).success
+    ).toBe(true);
+  });
+});
+
+describe('webSearch: 网页搜索引擎检索契约与入参出参校验测试集', () => {
+  it('TC-SEARCH-CONTRACT-01: webSearchInputSchema 严格设防并提供默认值', () => {
+    // 默认 limit 为 10
+    const parsed = webSearchInputSchema.parse({
+      query: 'AI 架构师 招聘',
+    });
+    expect(parsed.query).toBe('AI 架构师 招聘');
+    expect(parsed.limit).toBe(10);
+
+    // 显式指定 limit
+    const custom = webSearchInputSchema.parse({
+      query: '  前端开发  ',
+      limit: 20,
+    });
+    expect(custom.query).toBe('前端开发');
+    expect(custom.limit).toBe(20);
+
+    // 空 query 拦截
+    expect(webSearchInputSchema.safeParse({ query: '' }).success).toBe(false);
+    expect(webSearchInputSchema.safeParse({ query: '   ' }).success).toBe(false);
+
+    // limit 边界校验 (min: 1, max: 50)
+    expect(webSearchInputSchema.safeParse({ query: '测试', limit: 0 }).success).toBe(false);
+    expect(webSearchInputSchema.safeParse({ query: '测试', limit: 51 }).success).toBe(false);
+  });
+
+  it('TC-SEARCH-CONTRACT-02: webSearchOutputSchema 校验 SUCCESS / NEED_TAKEOVER / TIMED_OUT / FAILED 鉴别联合分支', () => {
+    // 1. 成功出参 (SUCCESS)
+    const successRes = {
+      status: 'SUCCESS',
+      query: 'vivo 校园招聘',
+      results: [
+        {
+          title: 'vivo 校园招聘官网',
+          url: 'https://hr-campus.vivo.com',
+          snippet: '欢迎加入 vivo 校园招聘，探索未来科技。',
+        },
+      ],
+      total: 1,
+    };
+    expect(webSearchOutputSchema.safeParse(successRes).success).toBe(true);
+
+    // snippet 缺省时应提供默认空字符串
+    const emptySnippetRes = {
+      status: 'SUCCESS',
+      query: 'vivo 校园招聘',
+      results: [
+        {
+          title: 'vivo 校园招聘官网',
+          url: 'https://hr-campus.vivo.com',
+        },
+      ],
+    };
+    const parsed = webSearchOutputSchema.safeParse(emptySnippetRes);
+    expect(parsed.success).toBe(true);
+    if (parsed.success && parsed.data.status === 'SUCCESS') {
+      expect(parsed.data.results[0].snippet).toBe('');
+    }
+
+    // 非法 URL 必须被拦截 (必须是合法 HTTPS)
+    expect(
+      webSearchOutputSchema.safeParse({
+        status: 'SUCCESS',
+        query: 'test',
+        results: [{ title: 'test', url: 'not-a-valid-url' }],
+      }).success
+    ).toBe(false);
+
+    // 2. 接管出参 (NEED_TAKEOVER)
+    expect(
+      webSearchOutputSchema.safeParse({
+        status: 'NEED_TAKEOVER',
+        reason: 'SECURITY_CHECK',
+        message: '触发搜索引擎反爬验证',
+      }).success
+    ).toBe(true);
+
+    // 3. 超时出参 (TIMED_OUT)
+    expect(
+      webSearchOutputSchema.safeParse({
+        status: 'TIMED_OUT',
+        error: '检索网络请求超时',
+      }).success
+    ).toBe(true);
+
+    // 4. 失败出参 (FAILED)
+    expect(
+      webSearchOutputSchema.safeParse({
+        status: 'FAILED',
+        error: '检索服务不可用',
+      }).success
+    ).toBe(true);
+  });
+
+  it('TC-SEARCH-CONTRACT-03: browserToolSpecs.webSearch 元信息完备、只读且与独立函数严格对齐 (One Tool = One Function)', () => {
+    const searchTool = browserToolSpecs.webSearch;
+    expect(searchTool.description).toContain('搜索引擎');
+    expect(searchTool.write).toBe(false);
+    expect(searchTool.input).toBe(webSearchInputSchema);
+    expect(searchTool.output).toBe(webSearchOutputSchema);
+
+    // 校验 browserToolResultSchema 包装
+    const resultSchema = browserToolResultSchema('webSearch');
+    expect(
+      resultSchema.safeParse({
+        status: 'SUCCESS',
+        query: '校招',
+        results: [],
+      }).success
+    ).toBe(true);
+
+    // 标准通用工具失败格式（toolFailureSchema）也能被兼容捕获
+    expect(
+      resultSchema.safeParse({
+        ok: false,
+        error: { code: 'SEARCH_RATE_LIMITED', message: '频控限制' },
+      }).success
+    ).toBe(true);
   });
 });

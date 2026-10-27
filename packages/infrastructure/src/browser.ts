@@ -6,8 +6,56 @@ import { tmpdir } from 'node:os';
 import {
   applicationUrlSchema, getJobPageInputSchema, getJobPageOutputSchema,
   exportJobsInputSchema, exportJobsOutputSchema, rawDiscoveredJobSchema,
+  webSearchInputSchema, webSearchOutputSchema, webSearchResultItemSchema,
   type GetJobPageInput, type GetJobPageOutput, type ExportJobsInput, type ExportJobsOutput,
+  type WebSearchInput, type WebSearchOutput,
 } from '@paochi/contracts';
+
+export async function webSearch(input: WebSearchInput): Promise<WebSearchOutput> {
+  try {
+    const options = webSearchInputSchema.parse(input);
+    const apiKey = process.env.SERPER_API_KEY?.trim();
+    if (!apiKey) throw new Error('请在 .env 中配置 SERPER_API_KEY。');
+    const response = await fetch('https://google.serper.dev/search', {
+      method: 'POST',
+      headers: { 'X-API-KEY': apiKey, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ q: options.query, num: options.limit }),
+      signal: AbortSignal.timeout(15_000),
+    });
+    if (!response.ok) {
+      const hint = response.status === 401 || response.status === 403 ? '请检查 SERPER_API_KEY。'
+        : response.status === 429 ? '请求被限流或配额已耗尽。' : '上游服务请求失败。';
+      throw new Error(`Serper HTTP ${response.status}：${hint}`);
+    }
+    const data: unknown = await response.json();
+    if (!data || typeof data !== 'object' || Array.isArray(data)) {
+      throw new Error('Serper 返回了无效的搜索响应。');
+    }
+    const { answerBox, organic } = data as Record<string, unknown>;
+    if (organic !== undefined && !Array.isArray(organic)) {
+      throw new Error('Serper 返回了无效的 organic 列表。');
+    }
+    const results: Extract<WebSearchOutput, { status: 'SUCCESS' }>['results'] = [];
+    for (const item of [answerBox, ...(organic ?? [])]) {
+      if (!item || typeof item !== 'object') continue;
+      const { title, link, snippet } = item as Record<string, unknown>;
+      const parsed = webSearchResultItemSchema.safeParse({ title, url: link, snippet });
+      if (!parsed.success) continue;
+      const url = new URL(parsed.data.url);
+      url.hash = '';
+      results.push({ ...parsed.data, url: url.href });
+      if (results.length >= options.limit) break;
+    }
+    return webSearchOutputSchema.parse({
+      status: 'SUCCESS', query: options.query, results, total: results.length,
+    });
+  } catch (error) {
+    return webSearchOutputSchema.parse({
+      status: error instanceof Error && ['TimeoutError', 'AbortError'].includes(error.name) ? 'TIMED_OUT' : 'FAILED',
+      error: error instanceof Error && error.message ? error.message : '网页搜索失败。',
+    });
+  }
+}
 
 type Session = {
   browser: Browser;
@@ -46,14 +94,42 @@ async function detectTakeover(page: Page, forbidden = false): Promise<GetJobPage
 
 async function captureSnapshot(session: Session, pageRef: string): Promise<GetJobPageOutput> {
   const { page } = session;
+  // 等待防抖搜索和 SPA 渲染收敛，避免正文已更新但元素仍来自上一帧。
+  await page.evaluate(() => new Promise<void>((done) => {
+    const started = Date.now();
+    let quiet: ReturnType<typeof setTimeout>;
+    const observer = new MutationObserver(() => {
+      clearTimeout(quiet);
+      quiet = setTimeout(() => {
+        clearTimeout(limit);
+        observer.disconnect();
+        done();
+      }, Math.max(500, 800 - (Date.now() - started)));
+    });
+    const limit = setTimeout(() => {
+      clearTimeout(quiet);
+      observer.disconnect();
+      done();
+    }, 3000);
+    observer.observe(document.body, { childList: true, subtree: true, characterData: true, attributes: true });
+    quiet = setTimeout(() => {
+      clearTimeout(limit);
+      observer.disconnect();
+      done();
+    }, 800);
+  }));
   // SPA 常以 div/span 绑定点击事件，结合可见样式识别最内层的交互节点。
   const marker = `paochi-${randomUUID()}`;
   await page.evaluate((attribute) => {
     for (const node of document.querySelectorAll<HTMLElement>('body *')) {
       if (['SCRIPT', 'STYLE', 'LINK', 'META'].includes(node.tagName)) continue;
+      if (node instanceof HTMLLabelElement && node.control instanceof HTMLInputElement
+          && ['checkbox', 'radio'].includes(node.control.type)) {
+        node.setAttribute(attribute, '');
+        continue;
+      }
       if (getComputedStyle(node).cursor !== 'pointer' && !node.hasAttribute('onclick')) continue;
       if (!node.getClientRects().length || !node.textContent?.trim()) continue;
-      if (node.parentElement && getComputedStyle(node.parentElement).cursor === 'pointer' && !node.hasAttribute('onclick')) continue;
       const nested = Array.from(node.children).some((child) =>
         getComputedStyle(child).cursor === 'pointer' && child.textContent?.trim() === node.textContent?.trim());
       if (!nested) node.setAttribute(attribute, '');
@@ -69,23 +145,34 @@ async function captureSnapshot(session: Session, pageRef: string): Promise<GetJo
   try {
     for (const handle of handles) {
       if (!await handle.isVisible()) continue;
+      if (!await handle.evaluate((node) => {
+        const rect = node.getBoundingClientRect();
+        if (rect.width <= 0 || rect.height <= 0) return false;
+        for (let ancestor: Element | null = node; ancestor; ancestor = ancestor.parentElement) {
+          const style = getComputedStyle(ancestor);
+          if (Number(style.opacity) === 0 || style.visibility === 'hidden' || style.visibility === 'collapse'
+              || ancestor.hasAttribute('inert')) return false;
+        }
+        return true;
+      })) continue;
       if (elements.length >= 100) { truncated = true; break; }
       const data = await handle.evaluate((node) => {
         const tag = node.tagName.toLowerCase();
-        const input = node instanceof HTMLInputElement ? node : undefined;
+        const input = node instanceof HTMLInputElement ? node
+          : node instanceof HTMLLabelElement && node.control instanceof HTMLInputElement ? node.control : undefined;
         const role = node.getAttribute('role') || (tag === 'a' ? 'link' : tag === 'button' ? 'button'
           : tag === 'select' ? 'combobox' : input?.type === 'checkbox' ? 'checkbox'
           : input?.type === 'radio' ? 'radio' : input && ['submit', 'button', 'reset'].includes(input.type) ? 'button'
           : tag === 'input' || tag === 'textarea' || (node instanceof HTMLElement && node.isContentEditable) ? 'textbox' : 'button');
         const labelledBy = (node.getAttribute('aria-labelledby') ?? '').split(/\s+/)
           .map((id) => document.getElementById(id)?.textContent ?? '').join(' ').trim();
-        const field = node instanceof HTMLInputElement || node instanceof HTMLTextAreaElement || node instanceof HTMLSelectElement
-          ? node : undefined;
+        const field = input ?? (node instanceof HTMLTextAreaElement || node instanceof HTMLSelectElement ? node : undefined);
         const labels = field ? Array.from(field.labels ?? []).map((label) => label.textContent ?? '').join(' ') : '';
         const label = (node.getAttribute('aria-label') || labelledBy || labels || node.textContent?.trim()
           || node.getAttribute('placeholder') || node.getAttribute('title') || input?.value || '').trim();
-        const enabled = !node.matches(':disabled') && node.getAttribute('aria-disabled') !== 'true' && !node.closest('[inert]');
-        const group: 'navigation' | 'filter' | 'job_item' | 'content' = node.closest('nav, [role="navigation"]') ? 'navigation'
+        const enabled = !node.matches(':disabled') && !field?.matches(':disabled')
+          && node.getAttribute('aria-disabled') !== 'true' && field?.getAttribute('aria-disabled') !== 'true' && !node.closest('[inert]');
+        const group: 'navigation' | 'filter' | 'job_item' | 'content' = node.closest('header, nav, [role="banner"], [role="navigation"]') ? 'navigation'
           : field || ['checkbox', 'radio', 'combobox', 'textbox'].includes(role) ? 'filter'
           : node.closest('article, li, [role="listitem"]') ? 'job_item' : 'content';
         return {
@@ -168,12 +255,29 @@ export async function getJobPage(input: GetJobPageInput): Promise<GetJobPageOutp
       if (options.action !== 'OBSERVE') {
         const element = session.elements.get(options.elementRef);
         if (!element || !await element.evaluate((node) => node.isConnected)) throw new Error('ELEMENT_REF_NOT_FOUND');
-        if (options.action === 'CLICK') await element.click();
-        else if (options.action === 'FILL') await element.fill(options.value);
+        if (options.action === 'CLICK') {
+          const popup = session.page.waitForEvent('popup', { timeout: 3000 }).catch(() => undefined);
+          const [, opened] = await Promise.all([element.click(), popup]);
+          if (opened) session.page = opened;
+        }
+        else if (options.action === 'FILL') {
+          const field = await element.evaluate((node) => ({
+            keyboard: node instanceof HTMLTextAreaElement || (node instanceof HTMLElement && node.isContentEditable)
+              || (node instanceof HTMLInputElement && ['text', 'search', 'email', 'tel', 'url', 'password'].includes(node.type)),
+            search: node instanceof HTMLInputElement && (node.type === 'search'
+              || /搜索|search|query/i.test([node.getAttribute('placeholder'), node.getAttribute('name'),
+                node.getAttribute('aria-label'), node.className, node.getAttribute('role')].join(' '))),
+          }));
+          await element.fill(field.keyboard ? '' : options.value);
+          if (field.keyboard) await element.type(options.value);
+          if (field.search) await element.press('Enter');
+        }
         else await element.setChecked(options.checked);
         await session.page.waitForLoadState('domcontentloaded');
-        if (options.action === 'CLICK') {
+        if (options.action === 'CLICK' || options.action === 'FILL') {
           await session.page.waitForLoadState('networkidle', { timeout: 3000 }).catch(() => {});
+          await session.page.waitForFunction(() => Boolean(document.body?.innerText.trim()), undefined,
+            { timeout: 3000 });
         }
       }
     }

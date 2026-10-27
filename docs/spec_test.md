@@ -22,6 +22,10 @@
    * 测试作为系统行为与组件契约的最高验收标准，严格先于源码实现编写；
    * 在测试编写与集成设计阶段，若测试用例中引用了源码尚未实现的类、方法、工厂函数或模块（例如测试中直接实例化 `new SearchAgent(...)`），**此类源码依赖缺失或静态类型未就绪不视作测试设计本身的报错**；
    * 测试用例本身即为最硬性的交付验收规格（Spec），源码实现团队必须补齐依赖并使测试 100% 跑通，方视为交付通过。
+6. **逆向设防与对抗性测试原则（Adversarial & Fault-Inducing Testing - "卡住才是喜报"）**：
+   * **核心哲学**：测试的目标是在满足应用需求、符合工程实际的前提下，**尽可能让源代码不通过测试**。卡住才是喜报，全量通过是悲报！
+   * **严禁温室测试（No Flattering Tests）**：严禁编写迎合当前缺陷实现的“讨好型单测”或温室假用例（例如用原生 JS 简单监听来伪装 React/Vue 受控组件，或用宽松断言放任无进展死循环）；
+   * **工程实际保真与红灯先验**：测试用例必须真实还原恶劣工程现场（如受控组件状态脱节、同名元素盲选、动作零进展死循环等）。测试必须具备足够的杀伤力先让有缺陷的源码红灯报错，推动源码实现真正的健壮防护，测试转绿才有真实工程价值。
 
 ---
 
@@ -53,8 +57,8 @@
 | **TC-06** | 代次并发写屏障 | `run` 遭遇代次冲突（当前 Run 的 generation 滞后于数据库任务最新 generation）时，触发写屏障阻断执行，防止过期写入。 | AC-RUNTIME-07<br>`taskSchema.generation` |
 | **TC-07** | 预算边界与熔断重排 | 边界值测试：按 `runtimePolicy` 预算硬上限（5 次模型调用、8 次工具调用）推进，超限一次立刻熔断置回 `QUEUED` 并释放租约，Run 状态置为 `INTERRUPTED`。 | AC-RUNTIME-08<br>`taskSchema.status` |
 | **TC-08** | 配额策略按需覆盖 | 实例化 `AgentRuntime` 时支持通过 `deps.runtimePolicy` 覆盖最大模型调用数、默认租约时长等策略，未覆盖的字段保持默认基线。 | `runtimePolicy`<br>`AgentRuntimeDependencies` |
-| **TC-SEARCH-01** | 架构分层守卫：禁止反向依赖外设 | 断言 `packages/agent/src` 内部所有源码文件正文严禁出现任何跨模块深层相对路径（如 `infrastructure`），守护 Agent 核心层六边形架构边界。 | `docs/spec_contracts.md`<br>规则 2 |
-| **TC-SEARCH-02** | 工具纯依赖注入规范 | `SearchAgent` 必须纯粹消费通过 `deps.tools` 注入的 `ToolRegistryPort` 实例，禁止在构造函数内反射反查或篡改外部工具，保持入参无副作用。 | `AgentRuntimeDependencies`<br>`ToolRegistryPort` |
+| **TC-SEARCH-01** | 核心架构分层守卫：运行时与上下文解耦 | 断言 `packages/agent/src/{runtime.ts,context.ts}` 源码严禁出现任何跨模块深层相对路径（如 `infrastructure`），守护通用内核纯计算边界。允许具体工具集合 (`tools.ts`) 与基础设施适配解耦对齐。 | `docs/spec_contracts.md`<br>规则 2 |
+| **TC-SEARCH-02** | SearchAgent 工具自包含开箱规范 | 断言当调用方未显式注入 `tools` 时，`SearchAgent` 内部必须自主装配并注册默认完整搜索工具集（`webSearch`、`getJobPage`、`exportJobs`），实现零样板开箱即用。 | `SearchAgent`<br>`ToolRegistryPort` |
 | **TC-SEARCH-03** | 搜索完成终态判定 | 当大模型发起 `exportJobs` 调用且底层存储存在对应执行回执（`status === 'SUCCESS'` 且导出行数 `count > 0`）时，`SearchAgent` 判定业务目标达成并提交终态。 | `exportJobsOutputSchema`<br>`SearchAgent.isTaskComplete` |
 
 ### 2.3 浏览器交互工具契约测试集 (`packages/contracts/test/browser-tools.test.ts`)
@@ -76,14 +80,26 @@
 | :--- | :--- | :--- | :--- |
 | **TC-EXP-CONTRACT-01** | 入参设防与默认格式填充 | 验证 `exportJobsInputSchema`：`format` 缺省自动填补为 `'csv'`，支持显式 `'json'`，限制 `fileName` 最大 255 字符，严格拦截缺少 `platformJobId` 的非法数据。 | `exportJobsInputSchema` |
 | **TC-EXP-CONTRACT-02** | 出参可辨识联合设防 | 验证 `exportJobsOutputSchema`：`SUCCESS` 分支必须包含 `filePath`、`fileName`、`format` 与 `count`，`FAILED` 分支必须包含非空 `error`。 | `exportJobsOutputSchema` |
+| **TC-EXP-CONTRACT-03** | 工具元信息完备与单函数对齐 | 断言 `browserToolSpecs.exportJobs` 描述准确、`write: true`、严格对齐底层单一执行函数入参出参，并能通过 `browserToolResultSchema` 包装。 | `browserToolSpecs.exportJobs`<br>`browserToolResultSchema` |
 
-### 2.5 真实大模型 Agent 运行时实弹冒烟测试集 (`packages/agent/test/smoke/vivo-live.smoke.test.ts`)
+### 2.5 网页搜索引擎检索契约测试集 (`packages/contracts/test/browser-tools.test.ts`)
+
+针对 `webSearchInputSchema` 与 `webSearchOutputSchema` 的静态设防与回执结构进行确定性校验：
+
+| 用例编号 | 测试名称 | 被测规则与断言目标 | 契约对齐依据 |
+| :--- | :--- | :--- | :--- |
+| **TC-SEARCH-CONTRACT-01** | 检索入参设防与默认条数填充 | 验证 `webSearchInputSchema`：`limit` 缺省自动填充为 10，支持显式 1~50，严格拦截空字符串 query 与越界 limit。 | `webSearchInputSchema` |
+| **TC-SEARCH-CONTRACT-02** | 出参可辨识联合分支与链接安全 | 验证 `webSearchOutputSchema`：`SUCCESS` 分支包含结果数组且 URL 强制 HTTPS，同时支持 `NEED_TAKEOVER`/`TIMED_OUT`/`FAILED` 异常分支。 | `webSearchOutputSchema` |
+| **TC-SEARCH-CONTRACT-03** | 工具元信息完备与只读单函数对齐 | 断言 `browserToolSpecs.webSearch` 描述准确、`write: false`（只读查询）、严格对齐底层单一执行函数入参出参，并能通过 `browserToolResultSchema` 包装。 | `browserToolSpecs.webSearch`<br>`browserToolResultSchema` |
+
+### 2.6 真实大模型 Agent 运行时实弹冒烟测试集 (`packages/agent/test/smoke/`)
 
 独立于日常离线测试，专门用于在真实外网与真实大模型环境下验证 `SearchAgent` 的自主探索、工具调度与岗位抽取交付：
 
 | 用例编号 | 测试名称 | 被测规则与断言目标 | 契约对齐依据 | 执行方式 |
 | :--- | :--- | :--- | :--- | :--- |
 | **SMOKE-AGENT-VIVO-01** | vivo 校园招聘真实大模型端到端搜索与 CSV 导出 | 遵循全依赖注入（Option A），测试端自行实现并注入轻量 `InMemoryRuntimeStore`（实现契约 `RuntimeStorePort`），向被测类 `SearchAgent`（位于 `packages/agent/src/runtime.ts`）严格按 `AgentRuntimeDependencies` 显式注入存储端口（`store: RuntimeStorePort`）与大模型端口（`model: ModelPort`，基于 `.env` 配置真实连接，一律使用 `TEST_MODEL_API_KEY`, `TEST_MODEL_BASE_URL`, `TEST_MODEL_NAME`, `TEST_MODEL_PROTOCOL`），严禁向 Agent 层泄漏底层浏览器等具体外设。由 `SearchAgent` 自主驱动工具循环访问 vivo 招聘官网（`https://hr-campus.vivo.com/`）探索并提取校招岗位，最终将岗位表格写入 `packages/agent/test/smoke/dev_result/vivo.csv`；严格断言 CSV 文件存在、包含 UTF-8 BOM/标准表头且数据行 $\ge 1$ 条有效岗位数据，同时核验底层 Store 中的任务实体与状态被完整持久化。 | `RuntimeStorePort`<br>`browserToolSpecs.getJobPage`<br>`exportJobs`<br>`SearchAgent` | 独立运行：<br>`pnpm test:smoke` |
+| **SMOKE-AGENT-TECH20-01** | 20 家科技公司实习多源检索与独立 CSV 表格导出 (`tech20-live.smoke.test.ts`) | 测试端不依赖注入工具（仅注入 store 与 model），由 `SearchAgent` 自行注册所需工具（`webSearch`、`getJobPage`、`exportJobs`）；考验 Agent 是否能够主动利用 `webSearch` 检索发现 20 家科技公司的官方招聘网站与校招/实习入口，通过 `getJobPage` 访问各家网站并抽取实习岗位，再利用 `exportJobs` 分别独立落盘至 `packages/agent/test/smoke/dev_result/<公司名>.csv`；断言底层任务达到 `SUCCEEDED` 终态，并断言输出目录中至少存在 20 个合法非空、包含表头及至少 1 条岗位数据的 CSV 表格（只校验存在 20 家公司的 CSV，不校验具体公司名称）。 | `RuntimeStorePort`<br>`SearchAgent` | 独立运行：<br>`pnpm test:smoke` |
 
 ---
 
@@ -114,6 +130,19 @@
 | **TC-EXP-04** | 递归目录创建与文件落盘 | 目标 `exportDir` 或 `outputPath` 指向尚未创建的多层嵌套子目录时，实现自动递归 `mkdir({ recursive: true })` 并将文件保存至目标位置。 | `ExportJobsInput.exportDir`<br>`ExportJobsOutput.filePath` |
 | **TC-EXP-05** | 空岗位数组边界安全 | 传入 `jobs: []` 时，优雅落盘仅含表头的 CSV 文件或空 JSON 数组，出参返回 `count: 0`，严禁抛出除以零或下标越界崩溃。 | `exportJobsInputSchema`<br>`exportJobsOutputSchema.count` |
 | **TC-EXP-06** | 文件系统写入异常结构化回执 | 遭遇非法文件名（如包含禁止字符或路径遍历攻击）或无写权限的只读路径时，严禁抛出未捕获异常，必须精准结构化返回 `status: 'FAILED'` 与确定性 `error`。 | `exportJobsOutputSchema (FAILED)` |
+
+#### 3.1.3 网页搜索引擎检索驱动 (webSearch / Serper)
+
+| 用例编号 | 测试名称 | 被测规则与断言目标 | 契约对齐依据 |
+| :--- | :--- | :--- | :--- |
+| **TC-SERPER-01** | 标准检索转换与 URL 规范化 | Mock 200 返回多条 `organic`，转换为标准 SUCCESS 结构并经由 `applicationUrlSchema` 规范化。 | `webSearchOutputSchema (SUCCESS)` |
+| **TC-SERPER-02** | AnswerBox 问答精选卡片融合 | Mock 包含 `answerBox` 与 `organic` 列表，优先保留首条精选问答卡片内容。 | `webSearchOutputSchema` |
+| **TC-SERPER-03** | 搜索无结果安全回执 | Mock 空 `organic: []` 列表，出参安全返回 `results: []` 且 `total: 0`，不崩溃。 | `webSearchOutputSchema` |
+| **TC-SERPER-04** | 脏数据容错与非 HTTPS 拦截 | Mock 包含 `http://` 纯明文外链、缺少 snippet 项，断言非 HTTPS 链接安全过滤，缺失 snippet 填充为空串。 | `applicationUrlSchema`<br>`webSearchResultItemSchema` |
+| **TC-SERPER-05** | API Key 缺失或无效鉴别 | Mock 401/403 鉴权失败，结构化返回 `status: 'FAILED'` 且包含明确凭据指引。 | `webSearchOutputSchema (FAILED)` |
+| **TC-SERPER-06** | 配额耗尽与限流鉴别 (429) | Mock 429 Too Many Requests，结构化返回 `status: 'FAILED'` 且包含 429 错误说明。 | `webSearchOutputSchema (FAILED)` |
+| **TC-SERPER-07** | 请求超时与网络熔断 (Timeout) | 模拟超时触发 `AbortSignal`，受控映射为 `status: 'TIMED_OUT'`。 | `webSearchOutputSchema (TIMED_OUT)` |
+| **TC-SERPER-08** | 上游网关崩溃容错 (5xx) | Mock 500/503 异常，捕获并结构化返回 `status: 'FAILED'`，杜绝未捕获崩溃。 | `webSearchOutputSchema (FAILED)` |
 
 ### 3.2 真实招聘源实弹冒烟测试集 (`packages/infrastructure/test/smoke/`)
 

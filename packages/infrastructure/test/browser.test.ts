@@ -1,9 +1,16 @@
 import { createServer, type Server } from 'node:http';
 import { existsSync, readFileSync, rmSync } from 'node:fs';
 import { resolve } from 'node:path';
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
-import type { ExportJobsInput, GetJobPageInput, RawDiscoveredJob } from '@paochi/contracts';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { ExportJobsInput, GetJobPageInput, RawDiscoveredJob, WebSearchInput, WebSearchOutput } from '@paochi/contracts';
+import { webSearchOutputSchema } from '@paochi/contracts';
+import * as browserModule from '../src/browser.js';
 import { exportJobs, getJobPage } from '../src/browser.js';
+
+// 严格遵守规范：测试超前于源码与依赖容缺原则，webSearch 契约函数必须由 browser.ts 实现并导出
+const { webSearch } = browserModule as unknown as {
+  webSearch: (input: WebSearchInput) => Promise<WebSearchOutput>;
+};
 
 describe('getJobPage: 页面原子交互与语义快照探索测试集', () => {
   let server: Server;
@@ -100,6 +107,53 @@ describe('getJobPage: 页面原子交互与语义快照探索测试集', () => {
               <body>
                 <div>请拖动下方滑块完成安全验证以继续访问</div>
                 <div id="captcha">SLIDER_CAPTCHA</div>
+              </body>
+            </html>
+          `);
+          return;
+        }
+
+        // 3. 受控输入框与同名搜索框测试路由（真实工业级受控组件与同名 header 搜索框）
+        if (url.pathname === '/controlled-search') {
+          res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+          res.end(`
+            <!DOCTYPE html>
+            <html>
+              <head><title>受控输入与双搜索框靶场</title></head>
+              <body>
+                <header>
+                  <div class="header-search-wrap">
+                    <input type="text" id="header-keyword" placeholder="搜索职位关键词" />
+                    <button id="header-btn">全局搜索</button>
+                  </div>
+                </header>
+                <main>
+                  <section class="filter-area">
+                    <input type="text" id="main-keyword" placeholder="搜索职位关键词" />
+                    <button id="main-btn">搜索职位</button>
+                  </section>
+                  <div id="controlled-status">待搜索</div>
+                </main>
+                <script>
+                  // 真实模拟 React/Vue 受控组件：
+                  // 内部维护受控 state，只有真实键盘事件（Enter 确认）才会更新内部 state。
+                  // 如果只是脚本直接修改 DOM value 而未完成键盘提交，点搜索发出的请求参数仍为空！
+                  let reactStateKeyword = '';
+                  const mainInput = document.getElementById('main-keyword');
+                  mainInput.addEventListener('keydown', (e) => {
+                    if (e.key === 'Enter') {
+                      reactStateKeyword = mainInput.value;
+                      document.getElementById('controlled-status').innerText = '搜索已触发: ' + reactStateKeyword;
+                    }
+                  });
+                  document.getElementById('main-btn').addEventListener('click', () => {
+                    if (reactStateKeyword) {
+                      document.getElementById('controlled-status').innerText = '搜索已触发: ' + reactStateKeyword;
+                    } else {
+                      document.getElementById('controlled-status').innerText = '未检测到关键词状态更新(受控组件脱节)';
+                    }
+                  });
+                </script>
               </body>
             </html>
           `);
@@ -289,6 +343,68 @@ describe('getJobPage: 页面原子交互与语义快照探索测试集', () => {
     expect(blockedRes.reason).toBe('SLIDER_CAPTCHA');
     expect(blockedRes.message).toBeTruthy();
   }, 20000);
+
+  it('TC-PAGE-08 (同名搜索框语义区划): 页面中同名输入框能根据容器正确区分为 navigation 与 filter', async () => {
+    const openRes = await getJobPage({
+      action: 'OPEN',
+      url: `${baseUrl}/controlled-search`,
+      timeoutMs: 15000,
+    });
+    expect(openRes.status).toBe('SUCCESS');
+    if (openRes.status !== 'SUCCESS') return;
+
+    // 筛选出两个带有相同 placeholder 的输入框
+    const inputs = openRes.elements.filter((el) => el.label === '搜索职位关键词' && el.role === 'textbox');
+    expect(inputs.length, '页面中必须同时捕获顶栏与列表区的 2 个同名输入框').toBe(2);
+
+    const navInput = inputs.find((el) => el.group === 'navigation');
+    const filterInput = inputs.find((el) => el.group === 'filter');
+
+    expect(navInput, '位于 header 导航容器中的输入框必须被识别为 navigation 分组').toBeDefined();
+    expect(filterInput, '位于 main/filter 中的输入框必须被识别为 filter 分组').toBeDefined();
+    expect(navInput!.elementRef).not.toBe(filterInput!.elementRef);
+  }, 20000);
+
+  it('TC-PAGE-09 (受控组件搜索框交互): FILL 能够向真实受控输入框准确写入内容并触发状态联动', async () => {
+    const openRes = await getJobPage({
+      action: 'OPEN',
+      url: `${baseUrl}/controlled-search`,
+      timeoutMs: 15000,
+    });
+    expect(openRes.status).toBe('SUCCESS');
+    if (openRes.status !== 'SUCCESS') return;
+
+    // 定位列表区的 filter 输入框
+    const filterInput = openRes.elements.find(
+      (el) => el.label === '搜索职位关键词' && el.group === 'filter'
+    );
+    expect(filterInput, '必须定位到列表过滤输入框').toBeDefined();
+
+    // 执行 FILL 操作写入关键词
+    const fillRes = await getJobPage({
+      action: 'FILL',
+      pageRef: openRes.pageRef,
+      elementRef: filterInput!.elementRef,
+      value: 'Agent',
+    });
+    expect(fillRes.status).toBe('SUCCESS');
+    if (fillRes.status !== 'SUCCESS') return;
+
+    // 定位列表搜索按钮并点击
+    const searchBtn = fillRes.elements.find((el) => el.label === '搜索职位');
+    expect(searchBtn, '必须定位到搜索职位按钮').toBeDefined();
+
+    const clickRes = await getJobPage({
+      action: 'CLICK',
+      pageRef: fillRes.pageRef,
+      elementRef: searchBtn!.elementRef,
+    });
+    expect(clickRes.status).toBe('SUCCESS');
+    if (clickRes.status !== 'SUCCESS') return;
+
+    // 断言搜索已成功被触发并携带了填入的关键词，严防受控组件状态脱节
+    expect(clickRes.text).toContain('搜索已触发: Agent');
+  }, 20000);
 });
 
 describe('exportJobs: 岗位数据导出执行测试集', () => {
@@ -461,5 +577,217 @@ describe('exportJobs: 岗位数据导出执行测试集', () => {
     expect(result.status).toBe('FAILED');
     if (result.status !== 'FAILED') return;
     expect(result.error).toBeTruthy();
+  });
+});
+
+describe('webSearch: 网页搜索引擎检索驱动 (Serper API) 测试集', () => {
+  const originalFetch = globalThis.fetch;
+  const originalEnvKey = process.env.SERPER_API_KEY;
+
+  beforeEach(() => {
+    process.env.SERPER_API_KEY = 'test-serper-key-12345';
+  });
+
+  afterEach(() => {
+    globalThis.fetch = originalFetch;
+    process.env.SERPER_API_KEY = originalEnvKey;
+    vi.restoreAllMocks();
+  });
+
+  it('TC-SERPER-01 (标准结果转换与 URL 规范化): 能够正确将 Serper organic 列表转换为标准 SUCCESS 结构并清洗链接', async () => {
+    globalThis.fetch = vi.fn().mockResolvedValue({
+      ok: true,
+      status: 200,
+      json: async () => ({
+        searchParameters: { q: 'vivo 校招', num: 10 },
+        organic: [
+          {
+            title: 'vivo 校园招聘官网',
+            link: 'https://hr-campus.vivo.com/campus?utm=google#home',
+            snippet: '欢迎加入 vivo 校园招聘，探索未来科技。',
+            position: 1,
+          },
+          {
+            title: 'vivo 实习生招聘职位列表',
+            link: 'https://hr-campus.vivo.com/intern',
+            snippet: '寻找热爱 AI 探索的年轻力量。',
+            position: 2,
+          },
+        ],
+      }),
+    });
+
+    const res = await webSearch({ query: 'vivo 校招', limit: 10 });
+    expect(res.status).toBe('SUCCESS');
+    if (res.status !== 'SUCCESS') return;
+
+    expect(res.query).toBe('vivo 校招');
+    expect(res.results).toHaveLength(2);
+    expect(res.results[0].title).toBe('vivo 校园招聘官网');
+    // 验证 HTTPS URL 已经过标准化清洗 (移除 fragment 等)
+    expect(res.results[0].url).toContain('https://hr-campus.vivo.com/campus');
+    expect(res.results[0].snippet).toBe('欢迎加入 vivo 校园招聘，探索未来科技。');
+    expect(webSearchOutputSchema.safeParse(res).success).toBe(true);
+
+    // 断言向 Serper 发送的标准 HTTP 请求头与 Payload
+    expect(globalThis.fetch).toHaveBeenCalledWith(
+      'https://google.serper.dev/search',
+      expect.objectContaining({
+        method: 'POST',
+        headers: expect.objectContaining({
+          'X-API-KEY': 'test-serper-key-12345',
+          'Content-Type': 'application/json',
+        }),
+        body: JSON.stringify({ q: 'vivo 校招', num: 10 }),
+      })
+    );
+  });
+
+  it('TC-SERPER-02 (AnswerBox 问答精选卡片融合): 存在 answerBox 时将其置顶包含在结果列表中', async () => {
+    globalThis.fetch = vi.fn().mockResolvedValue({
+      ok: true,
+      status: 200,
+      json: async () => ({
+        searchParameters: { q: 'vivo 2026 校招启动时间' },
+        answerBox: {
+          title: 'vivo 校园招聘常见问答',
+          link: 'https://hr-campus.vivo.com/faq',
+          snippet: 'vivo 2026 届秋季校园招聘已于 8 月初正式启动。',
+        },
+        organic: [
+          {
+            title: 'vivo 校园招聘主页',
+            link: 'https://hr-campus.vivo.com/portal',
+            snippet: '主页列表',
+            position: 1,
+          },
+        ],
+      }),
+    });
+
+    const res = await webSearch({ query: 'vivo 2026 校招启动时间' });
+    expect(res.status).toBe('SUCCESS');
+    if (res.status !== 'SUCCESS') return;
+
+    expect(res.results.length).toBeGreaterThanOrEqual(1);
+    expect(res.results[0].title).toBe('vivo 校园招聘常见问答');
+    expect(res.results[0].url).toBe('https://hr-campus.vivo.com/faq');
+    expect(webSearchOutputSchema.safeParse(res).success).toBe(true);
+  });
+
+  it('TC-SERPER-03 (空结果集安全回执): Serper 返回 organic 空数组时安全交付，不抛出异常', async () => {
+    globalThis.fetch = vi.fn().mockResolvedValue({
+      ok: true,
+      status: 200,
+      json: async () => ({
+        searchParameters: { q: '极其罕见无结果搜索词-xyz-987' },
+        organic: [],
+      }),
+    });
+
+    const res = await webSearch({ query: '极其罕见无结果搜索词-xyz-987' });
+    expect(res.status).toBe('SUCCESS');
+    if (res.status !== 'SUCCESS') return;
+
+    expect(res.results).toEqual([]);
+    expect(res.total).toBe(0);
+    expect(webSearchOutputSchema.safeParse(res).success).toBe(true);
+  });
+
+  it('TC-SERPER-04 (脏数据容错与非 HTTPS 拦截): 过滤非 HTTPS 明文链接，对缺省 snippet 自动兜底', async () => {
+    globalThis.fetch = vi.fn().mockResolvedValue({
+      ok: true,
+      status: 200,
+      json: async () => ({
+        searchParameters: { q: '混合脏数据检索' },
+        organic: [
+          {
+            title: '合法 HTTPS 页面',
+            link: 'https://secure.example.com/jobs',
+            // 缺少 snippet 字段
+          },
+          {
+            title: '非法 HTTP 不安全明文页面',
+            link: 'http://insecure.example.com/apply',
+            snippet: '明文传输',
+          },
+        ],
+      }),
+    });
+
+    const res = await webSearch({ query: '混合脏数据检索' });
+    expect(res.status).toBe('SUCCESS');
+    if (res.status !== 'SUCCESS') return;
+
+    // 非 HTTPS 链接必须被过滤剔除
+    expect(res.results).toHaveLength(1);
+    expect(res.results[0].title).toBe('合法 HTTPS 页面');
+    expect(res.results[0].snippet).toBe('');
+    expect(webSearchOutputSchema.safeParse(res).success).toBe(true);
+  });
+
+  it('TC-SERPER-05 (凭证失效结构化回执): API Key 缺失或无效时返回 FAILED 结构，绝不抛出未捕获异常', async () => {
+    // 场景 A: 环境变量未配置 API Key
+    delete process.env.SERPER_API_KEY;
+    const resNoKey = await webSearch({ query: '未配置密钥测试' });
+    expect(resNoKey.status).toBe('FAILED');
+    if (resNoKey.status === 'FAILED') {
+      expect(resNoKey.error).toContain('SERPER_API_KEY');
+    }
+
+    // 场景 B: Serper 返回 401 Unauthorized
+    process.env.SERPER_API_KEY = 'invalid-key';
+    globalThis.fetch = vi.fn().mockResolvedValue({
+      ok: false,
+      status: 401,
+      statusText: 'Unauthorized',
+      json: async () => ({ message: 'Unauthorized' }),
+    });
+
+    const res401 = await webSearch({ query: '无效密钥测试' });
+    expect(res401.status).toBe('FAILED');
+    if (res401.status === 'FAILED') {
+      expect(res401.error).toContain('401');
+    }
+  });
+
+  it('TC-SERPER-06 (配额耗尽与限流鉴别): Serper 返回 429 时准确返回 FAILED 结构化状态', async () => {
+    globalThis.fetch = vi.fn().mockResolvedValue({
+      ok: false,
+      status: 429,
+      statusText: 'Too Many Requests',
+      json: async () => ({ message: 'Not enough credits' }),
+    });
+
+    const res = await webSearch({ query: '超额测试' });
+    expect(res.status).toBe('FAILED');
+    if (res.status === 'FAILED') {
+      expect(res.error).toContain('429');
+    }
+  });
+
+  it('TC-SERPER-07 (网络超时熔断): 请求超时触发 AbortSignal 时安全返回 TIMED_OUT 状态', async () => {
+    globalThis.fetch = vi.fn().mockRejectedValue(new DOMException('The operation was aborted', 'AbortError'));
+
+    const res = await webSearch({ query: '超时测试' });
+    expect(res.status).toBe('TIMED_OUT');
+    if (res.status === 'TIMED_OUT') {
+      expect(res.error).toBeTruthy();
+    }
+  });
+
+  it('TC-SERPER-08 (上游网关故障): Serper 返回 500/503 或网络崩溃时受控返回 FAILED', async () => {
+    globalThis.fetch = vi.fn().mockResolvedValue({
+      ok: false,
+      status: 503,
+      statusText: 'Service Unavailable',
+      json: async () => ({ message: 'Service Unavailable' }),
+    });
+
+    const res = await webSearch({ query: '服务故障测试' });
+    expect(res.status).toBe('FAILED');
+    if (res.status === 'FAILED') {
+      expect(res.error).toContain('503');
+    }
   });
 });

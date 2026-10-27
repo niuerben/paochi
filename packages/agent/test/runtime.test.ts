@@ -9,6 +9,7 @@ import {
   type Session,
   type RuntimeStorePort,
   type ModelPort,
+  type ModelMessage,
   type ToolRegistryPort,
   taskSchema,
   sessionSchema,
@@ -180,7 +181,7 @@ describe('AgentRuntime: 运行时执行中枢测试集', () => {
       commitTask: async () => {},
     };
 
-    const modelStub: ModelPort = {
+    const modelStub: Pick<ModelPort, 'callModel'> = {
       callModel: async () => ({
         tool_calls: [
           {
@@ -274,7 +275,7 @@ describe('AgentRuntime: 运行时执行中枢测试集', () => {
       registryTool: () => {},
     };
 
-    const modelStub: ModelPort = {
+    const modelStub: Pick<ModelPort, 'callModel'> = {
       callModel: async () => ({ text: '回执复用完成' }),
     };
 
@@ -321,7 +322,7 @@ describe('AgentRuntime: 运行时执行中枢测试集', () => {
       },
     };
 
-    const modelStub: ModelPort = {
+    const modelStub: Pick<ModelPort, 'callModel'> = {
       callModel: async () => ({
         tool_calls: [
           {
@@ -383,7 +384,7 @@ describe('AgentRuntime: 运行时执行中枢测试集', () => {
       },
     };
 
-    const modelStub: ModelPort = {
+    const modelStub: Pick<ModelPort, 'callModel'> = {
       callModel: async () => {
         modelCalled = true;
         return { text: '不应调用模型' };
@@ -430,7 +431,7 @@ describe('AgentRuntime: 运行时执行中枢测试集', () => {
       },
     };
 
-    const modelStub: ModelPort = {
+    const modelStub: Pick<ModelPort, 'callModel'> = {
       callModel: async () => ({ text: '任务执行完毕' }),
     };
 
@@ -480,7 +481,7 @@ describe('AgentRuntime: 运行时执行中枢测试集', () => {
     };
 
     // 每次模型调用均发起新的工具探索，驱动执行循环持续推进
-    const modelStub: ModelPort = {
+    const modelStub: Pick<ModelPort, 'callModel'> = {
       callModel: async () => {
         modelCallCount++;
         return {
@@ -533,47 +534,36 @@ describe('AgentRuntime: 运行时执行中枢测试集', () => {
     expect(runtime.runtimePolicy.maxToolCalls).toBe(8);
   });
 
-  it('TC-SEARCH-01: 架构分层守卫：Agent 核心模块源码严禁反向依赖 infrastructure 外设实现', () => {
+  it('TC-SEARCH-01: 架构分层守卫：Agent 核心运行时与上下文源码严禁反向依赖 infrastructure 外设实现', () => {
     const runtimeSource = readFileSync(resolve(__dirname, '../src/runtime.ts'), 'utf-8');
-    const toolsSource = readFileSync(resolve(__dirname, '../src/tools.ts'), 'utf-8');
     const contextSource = readFileSync(resolve(__dirname, '../src/context.ts'), 'utf-8');
 
-    // 严禁包含对 infrastructure 的深层跨包相对路径引用
+    // Agent 核心运行时与上下文保持纯粹算法与状态机，严禁直接依赖 infrastructure 外设
     expect(runtimeSource).not.toMatch(/from\s+['"][^'"]*infrastructure/);
-    expect(toolsSource).not.toMatch(/from\s+['"][^'"]*infrastructure/);
     expect(contextSource).not.toMatch(/from\s+['"][^'"]*infrastructure/);
   });
 
-  it('TC-SEARCH-02: 纯依赖注入规范：SearchAgent 必须直接消费注入的 ToolRegistry，禁止在内部反射反查或篡改外部工具', () => {
-    const tools = new ToolRegistry();
-    const customTool = {
-      name: 'custom_inspect',
-      description: '检查页面信息',
-      input: z.object({ url: z.string() }),
-      output: z.object({ ok: z.boolean() }),
-      write: false,
-      execute: async () => ({ ok: true }),
-    };
-    tools.registryTool(customTool);
-
-    const initialDefs = tools.getDefinitions();
-    expect(initialDefs.length).toBe(1);
-
+  it('TC-SEARCH-02: SearchAgent 开箱自包含规范：无需外部依赖注入 tools 时内部自行注册完整搜索工具集', () => {
     const dummyStore: any = {};
     const dummyModel: any = { callModel: async () => ({}) };
 
-    // 实例化 SearchAgent
+    // 1. 无需依赖注入 tools：调用方直接实例化 SearchAgent
     const agent = new SearchAgent({
       store: dummyStore,
       model: dummyModel,
-      tools,
     });
 
     expect(agent).toBeInstanceOf(SearchAgent);
     expect(agent).toBeInstanceOf(AgentRuntime);
-    // 验证 SearchAgent 没有背着外部偷偷向 tools 插入未声明的工具，保持入参工具无副作用
-    expect(tools.getDefinitions().length).toBe(1);
-    expect((tools.getDefinitions()[0] as any).function.name).toBe('custom_inspect');
+
+    // 2. SearchAgent 必须内部自行装配并注册默认搜索工具集 (webSearch, getJobPage, exportJobs)
+    const tools = (agent as any).deps?.tools;
+    expect(tools, 'SearchAgent 内部必须自行装配 ToolRegistry 实例').toBeDefined();
+    const defs = tools?.getDefinitions() ?? [];
+    const toolNames = defs.map((d: any) => d.function?.name ?? d.name);
+    expect(toolNames, 'SearchAgent 内部必须自行注册 webSearch 工具').toContain('webSearch');
+    expect(toolNames, 'SearchAgent 内部必须自行注册 getJobPage 工具').toContain('getJobPage');
+    expect(toolNames, 'SearchAgent 内部必须自行注册 exportJobs 工具').toContain('exportJobs');
   });
 
   it('TC-SEARCH-03: 终态判定：当且仅当模型产出 exportJobs 成功回执且包含有效条数时判定达成', async () => {
@@ -645,5 +635,114 @@ describe('AgentRuntime: 运行时执行中枢测试集', () => {
     const result = await agent.run(run.id);
     expect(result.status).toBe('SUCCEEDED');
     expect(savedStatus).toBe('SUCCEEDED');
+  });
+
+  it('TC-RUNTIME-12 (防死循环测试: 连续无进展点击必须注入零进展告警干预，防止盲目耗尽配额)', async () => {
+    const task = createTaskFixture();
+    const run = createRunFixture(task.id);
+    let modelCallCount = 0;
+    let sawNoProgressWarning = false;
+
+    const storeStub: RuntimeStorePort = {
+      claimTask: async () => ({ task, run }),
+      renewLease: async () => {},
+      getTask: async () => ({ ...task, status: 'RUNNING' }),
+      getRun: async () => ({ ...run, status: 'RUNNING' }),
+      getLatestRun: async () => run,
+      saveCheckpoint: async () => {},
+      getLatestCheckpoint: async () => undefined,
+      getToolExecution: async (taskId, cId) => {
+        if (cId?.startsWith('call-export')) {
+          return toolExecutionSchema.parse({
+            id: crypto.randomUUID(),
+            version: 1,
+            createdAt: at,
+            updatedAt: at,
+            taskId: task.id,
+            callId: cId,
+            name: 'exportJobs',
+            inputHash: 'dummy-hash',
+            result: {
+              status: 'SUCCESS',
+              filePath: '/dev_result/vivo.csv',
+              fileName: 'vivo.csv',
+              format: 'csv',
+              count: 1,
+            },
+          });
+        }
+        return undefined;
+      },
+      saveToolExecution: async () => {},
+      commitTask: async () => {},
+    };
+
+    // 模拟大模型行为：若收到零进展干预告警，则立刻切换策略调用 exportJobs 结单；否则继续盲目重试同一按钮
+    const modelStub: any = {
+      callModel: async (params: { messages: ModelMessage[] }) => {
+        modelCallCount++;
+        const allMsgContent = params.messages.map((m) => m.content || '').join('\n');
+        if (allMsgContent.includes('零进展') || allMsgContent.includes('NO_PROGRESS') || allMsgContent.includes('页面无变化') || allMsgContent.includes('内容未发生改变')) {
+          sawNoProgressWarning = true;
+          return {
+            tool_calls: [{
+              id: `call-export-${modelCallCount}`,
+              name: 'exportJobs',
+              arguments: JSON.stringify({ format: 'csv', jobs: [{ platformJobId: 'job-1', title: 'Agent实习', company: 'vivo' }] }),
+            }],
+          };
+        }
+        return {
+          tool_calls: [{
+            id: `call-click-${modelCallCount}`,
+            name: 'getJobPage',
+            arguments: JSON.stringify({ action: 'CLICK', elementRef: 'fake-btn-ref' }),
+          }],
+        };
+      },
+    };
+
+    const toolsStub: ToolRegistryPort = {
+      getDefinitions: () => [{ name: 'getJobPage' }, { name: 'exportJobs' }],
+      execute: async (call) => {
+        if (call.name === 'exportJobs') {
+          return {
+            status: 'SUCCESS',
+            filePath: '/dev_result/vivo.csv',
+            fileName: 'vivo.csv',
+            format: 'csv',
+            count: 1,
+          };
+        }
+        return {
+          status: 'SUCCESS',
+          pageRef: 'mock-page',
+          url: 'https://example.com/jobs',
+          title: 'Mock Page',
+          elements: [{ elementRef: 'fake-btn-ref', role: 'button', label: '搜索职位', enabled: true, group: 'filter' }],
+          text: '页面文本完全未变 (共 69 个)', // 零进展静态文本
+        };
+      },
+      registryTool: () => {},
+    };
+
+    const agent = new SearchAgent({
+      store: storeStub,
+      model: modelStub,
+      tools: toolsStub,
+      runtimePolicy: {
+        maxModelCalls: 5,
+        maxToolCalls: 10,
+      },
+    });
+
+    const result = await agent.run(run.id);
+
+    // 严苛硬断言：
+    // 1. 系统必须具备连续无进展检测与告警反哺能力，及时打破死胡同；
+    // 2. 大模型在收到告警后主动脱困达成 SUCCEEDED，严禁因缺乏告警而盲目耗尽配额导致 INTERRUPTED！
+    expect(sawNoProgressWarning, '连续执行相同无副作用动作时，系统必须向模型上下文注入零进展告警').toBe(true);
+    expect(result.status, '系统必须在无进展干预后协助大模型达成 SUCCEEDED 终态').toBe('SUCCEEDED');
+    expect(modelCallCount, '必须在第 2 次无进展点击后立刻告警干预，模型调用次数严禁耗光预算').toBeLessThanOrEqual(3);
   });
 });

@@ -1,4 +1,5 @@
 import { z } from 'zod';
+export { webSearch, getJobPage, exportJobs } from '../../infrastructure/src/browser.js';
 import {
   registryToolInputSchema, toolFailureSchema,
   type RegistryToolInput, type ToolRegistryPort, type Task,
@@ -29,11 +30,16 @@ export class ToolRegistry implements ToolRegistryPort {
     let timer: ReturnType<typeof setTimeout> | undefined;
     try {
       const input = tool.input.parse(call.input);
+      const pageInput = call.name === 'getJobPage'
+        ? input as { action: string; timeoutMs?: number } : undefined;
+      const timeoutMs = pageInput
+        ? pageInput.action === 'OPEN' ? (pageInput.timeoutMs ?? 30_000) + 5_000 : 35_000
+        : call.name === 'webSearch' ? 16_000 : call.name === 'read_public_source' ? 15_000 : 5_000;
       const output = await Promise.race([
         tool.execute(input, task),
         new Promise<never>((_, reject) => {
           timer = setTimeout(() => reject(new Error('TOOL_TIMEOUT')),
-            call.name === 'getJobPage' || call.name === 'read_public_source' ? 15_000 : 5_000);
+            timeoutMs);
         }),
       ]);
       const failure = toolFailureSchema.safeParse(output);

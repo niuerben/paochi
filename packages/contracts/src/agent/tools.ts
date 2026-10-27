@@ -22,6 +22,10 @@ import {
 import {
   getJobPageInputSchema,
   getJobPageOutputSchema,
+  exportJobsInputSchema,
+  exportJobsOutputSchema,
+  webSearchInputSchema,
+  webSearchOutputSchema,
 } from '../infrastructure/browser.js';
 const ref = z.object({ id, version: z.number().int().positive() });
 export const toolSpecs = {
@@ -244,6 +248,20 @@ export const browserToolSpecs = {
     input: getJobPageInputSchema,
     output: getJobPageOutputSchema,
     write: true,
+  },
+  exportJobs: {
+    description:
+      '将实际观察到的岗位导出为 CSV 或 JSON 文件，返回文件路径及实际写入条数。未观察到的可选字段应省略；salary 仅记录明确薪资，招聘类别和招聘人数写入 rawSnippet，不得当作薪资。',
+    input: exportJobsInputSchema,
+    output: exportJobsOutputSchema,
+    write: true,
+  },
+  webSearch: {
+    description:
+      '使用搜索引擎检索互联网公开网页与信息。输入关键词查询，返回匹配的网页标题、链接和正文摘要列表。',
+    input: webSearchInputSchema,
+    output: webSearchOutputSchema,
+    write: false,
   },
 } as const;
 export type BrowserToolName = keyof typeof browserToolSpecs;
