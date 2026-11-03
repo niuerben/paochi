@@ -1,5 +1,9 @@
 import { createServer, type Server } from 'node:http';
-import { existsSync, readFileSync, rmSync } from 'node:fs';
+import { randomUUID } from 'node:crypto';
+import { chromium, type Browser } from 'playwright-core';
+import type { JobBatch, JobBatchStorePort, JobExport, JobExtraction } from '@paochi/contracts';
+import { existsSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import * as fsPromises from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ExportJobsInput, GetJobPageInput, RawDiscoveredJob, WebSearchInput, WebSearchOutput } from '@paochi/contracts';
@@ -7,10 +11,465 @@ import { webSearchOutputSchema } from '@paochi/contracts';
 import * as browserModule from '../src/browser.js';
 import { exportJobs, getJobPage } from '../src/browser.js';
 
+vi.mock('node:fs/promises', { spy: true });
+
 // 严格遵守规范：测试超前于源码与依赖容缺原则，webSearch 契约函数必须由 browser.ts 实现并导出
 const { webSearch } = browserModule as unknown as {
   webSearch: (input: WebSearchInput) => Promise<WebSearchOutput>;
 };
+
+describe('page batches: controlled DOM extraction and cumulative export', () => {
+  const taskId = randomUUID();
+  const batches = new Map<string, JobBatch>();
+  const exports = new Map<string, JobExport>();
+  const store: JobBatchStorePort = {
+    async saveJobBatch(batch) { batches.set(batch.id, structuredClone(batch)); },
+    async getJobBatch(task, ref) { const batch = batches.get(ref); return batch?.taskId === task ? batch : undefined; },
+    async getJobBatches(task, company) { return [...batches.values()].filter(b => b.taskId === task && b.company === company); },
+    async getJobExport(path) { return structuredClone(exports.get(path)); },
+    async saveJobExport(record) { exports.set(record.filePath, structuredClone(record)); },
+  };
+  const context = { taskId, store };
+  const outputDir = resolve(__dirname, `output_test_batches_${randomUUID()}`);
+  const browsers: Browser[] = [];
+  const launchBrowser = chromium.launch.bind(chromium);
+  const mapping: JobExtraction = {
+    rowSelector: '.job-row', company: 'ACME', fields: {
+      platformJobId: { selector: '', attribute: 'data-job-id' },
+      title: { selector: 'h2' }, url: { selector: 'a', attribute: 'href' },
+      location: { selector: '.location' },
+    },
+  };
+  let html: string;
+  const rows = (start: number, count: number) => `<h1>Acme</h1><main>${Array.from({ length: count }, (_, i) =>
+    `<article class="job-row" data-job-id="job-${start + i}"><h2>Engineer ${start + i}</h2><a href="/jobs/${start + i}">Details</a></article>`).join('')}</main>`;
+  beforeEach(() => {
+    batches.clear();
+    exports.clear();
+    html = rows(1, 30);
+    vi.spyOn(chromium, 'launch').mockImplementation(async options => {
+      const browser = await launchBrowser(options);
+      browsers.push(browser);
+      const newContext = browser.newContext.bind(browser);
+      vi.spyOn(browser, 'newContext').mockImplementation(async options => {
+        const ctx = await newContext(options);
+        await ctx.route('**/*', route => route.fulfill({ contentType: 'text/html', body: html }));
+        return ctx;
+      });
+      return browser;
+    });
+  });
+  afterEach(async () => {
+    await Promise.all(browsers.splice(0).map(browser => browser.close()));
+    vi.restoreAllMocks();
+    if (existsSync(outputDir)) rmSync(outputDir, { recursive: true, force: true });
+  });
+  async function open() {
+    const snapshot = await getJobPage({ action: 'OPEN', url: 'https://careers.example.test/jobs' });
+    expect(snapshot.status).toBe('SUCCESS');
+    if (snapshot.status !== 'SUCCESS') throw new Error(JSON.stringify(snapshot));
+    return snapshot;
+  }
+  async function extract() {
+    const snapshot = await open();
+    const result = await getJobPage({ action: 'EXTRACT', pageRef: snapshot.pageRef,
+      snapshotRef: snapshot.snapshotRef!, mapping }, context);
+    expect(result.status).toBe('SUCCESS');
+    if (result.status !== 'SUCCESS' || !result.batch) throw new Error(JSON.stringify(result));
+    return result.batch;
+  }
+  it('extracts all 30 rows, persists first, and exposes selectors/data attributes without returning all jobs', async () => {
+    const snapshot = await open();
+    expect(snapshot.snapshotRef).toBeTruthy();
+    expect(snapshot.elements.find(el => el.role === 'link')?.selector).toBeTruthy();
+    expect(snapshot.text).toContain('.job-row');
+    expect(snapshot.text).toContain('data-job-id');
+    const hints = JSON.parse(snapshot.text.split('\n').find(line => line.startsWith('DOM rowSelector candidates: '))!.slice('DOM rowSelector candidates: '.length));
+    const rowHint = hints.find((hint: { rowSelector: string }) => hint.rowSelector === 'article.job-row');
+    expect(rowHint.sample.find((node: { tag: string }) => node.tag === 'h2')).toMatchObject({ selector: 'h2:nth-child(1)', text: 'Engineer 1' });
+    expect(rowHint.sample[0]).toMatchObject({ selector: '', attributes: { 'data-job-id': 'job-1' } });
+    const result = await getJobPage({ action: 'EXTRACT', pageRef: snapshot.pageRef,
+      snapshotRef: snapshot.snapshotRef!, mapping }, context);
+    expect(result.status).toBe('SUCCESS');
+    if (result.status !== 'SUCCESS') return;
+    expect(result.batch).toMatchObject({ count: 30, matchedCount: 30, rejectedCount: 0 });
+    expect(result.batch!.preview).toHaveLength(3);
+    expect(result).not.toHaveProperty('jobs');
+    expect(result.text).not.toContain('Engineer 30');
+    const batch = batches.get(result.batch!.batchRef)!;
+    expect(batch.taskId).toBe(taskId);
+    expect(batch.jobs).toHaveLength(30);
+    expect(batch.jobs[29]).toMatchObject({ platformJobId: 'job-30', url: 'https://careers.example.test/jobs/30' });
+    expect(batch.jobs[0]).not.toHaveProperty('location');
+    expect(batch.jobs[0].rawSnippet).toContain('Engineer 1');
+  });
+  it('accepts rows without making IDs, rejects missing titles and bounds error receipts', async () => {
+    html = rows(1, 2) + '<article class="job-row"><h2>Missing ID</h2></article>'.repeat(7)
+      + '<article class="job-row" data-job-id="blank"><h2> </h2></article>'.repeat(7);
+    const batch = await extract();
+    expect(batch).toMatchObject({ count: 9, matchedCount: 16, rejectedCount: 7 });
+    expect(batch.errors).toHaveLength(5);
+    expect(batches.get(batch.batchRef)!.jobs[2]).not.toHaveProperty('platformJobId');
+  });
+  it('keeps row evidence compact and excludes repeated navigation items', async () => {
+    html = `<nav><ul>${Array.from({ length: 10 }, (_, i) => `<li class="nav-item"><a href="/nav/${i}">Navigation ${i}</a></li>`).join('')}</ul></nav>` + rows(1, 30);
+    const snapshot = await open();
+    const line = snapshot.text.split('\n').find(line => line.startsWith('DOM rowSelector candidates: '))!;
+    expect(line.length).toBeLessThanOrEqual(4000);
+    const hints = JSON.parse(line.slice('DOM rowSelector candidates: '.length));
+    expect(hints.length).toBeLessThanOrEqual(4);
+    expect(hints.map((hint: { rowSelector: string }) => hint.rowSelector)).toEqual(['article.job-row']);
+    expect(hints[0].sample.find((node: { tag: string }) => node.tag === 'h2').text).toBe('Engineer 1');
+  });
+  it('rejects superseded snapshot references and extracts current rows despite live DOM changes', async () => {
+    const snapshot = await open();
+    const fresh = await getJobPage({ action: 'OBSERVE', pageRef: snapshot.pageRef });
+    expect(fresh.status).toBe('SUCCESS');
+    if (fresh.status !== 'SUCCESS') return;
+    expect(fresh.snapshotRef).toBeTruthy();
+    expect(fresh.snapshotRef).not.toBe(snapshot.snapshotRef);
+    const old = await getJobPage({ action: 'EXTRACT', pageRef: snapshot.pageRef,
+      snapshotRef: snapshot.snapshotRef!, mapping }, context);
+    expect(old.status).toBe('FAILED');
+    if (old.status === 'FAILED') expect(old.error).toContain('STALE_SNAPSHOT_REF');
+    await browsers[0].contexts()[0].pages()[0].locator('main').evaluate(node => { node.innerHTML = '<p>next page</p>'; });
+    const changed = await getJobPage({ action: 'EXTRACT', pageRef: snapshot.pageRef,
+      snapshotRef: fresh.snapshotRef!, mapping }, context);
+    expect(changed).toMatchObject({ status: 'SUCCESS', batch: { count: 0 } });
+    expect(batches.size).toBe(1);
+  });
+  it('recaptures once when navigation destroys the snapshot execution context', async () => {
+    const snapshot = await open();
+    const page = browsers.at(-1)!.contexts()[0].pages()[0];
+    const evaluate = page.evaluateHandle.bind(page);
+    vi.spyOn(page, 'evaluateHandle').mockImplementationOnce(async (...args: Parameters<typeof page.evaluateHandle>) => {
+      const handle = await evaluate(...args);
+      vi.spyOn(handle, 'getProperties').mockRejectedValueOnce(new Error('Execution context was destroyed, most likely because of a navigation'));
+      return handle;
+    });
+    const result = await getJobPage({ action: 'OBSERVE', pageRef: snapshot.pageRef });
+    expect(result.status).toBe('SUCCESS');
+    if (result.status === 'SUCCESS') expect(result.snapshotRef).not.toBe(snapshot.snapshotRef);
+  });
+  it('exposes job cards with div titles and no anchors or heading tags', async () => {
+    html = '<h1>Acme</h1><ul>' + Array.from({length: 3}, (_, i) =>
+      `<li class="post_box"><div class="post_title">实习开发 ${i}</div><div>实习 | 北京</div></li>`).join('') + '</ul>';
+    const snapshot = await open();
+    expect(snapshot.text).toContain('li.post_box');
+    expect(snapshot.text).toContain('post_title');
+    const result = await getJobPage({action:'EXTRACT',pageRef:snapshot.pageRef,snapshotRef:snapshot.snapshotRef!,
+      mapping:{company:'ACME',rowSelector:'li.post_box',fields:{title:{selector:'.post_title'}}}}, context);
+    expect(result.status).toBe('SUCCESS');
+    if (result.status === 'SUCCESS') expect(result.batch?.count).toBe(3);
+  });
+  it('captures cards containing SVG icons without reading missing innerText', async () => {
+    html = rows(1, 2).replace('</h2>', '</h2><svg width="16" height="16"><path d="M0 0h16v16H0z" /></svg>');
+    const snapshot = await open();
+    expect(snapshot.text).toContain('article.job-row');
+  });
+  it('observes and extracts an actively ticking page without waiting for DOM silence', async () => {
+    html = rows(1, 120) + '<div id="clock"></div><script>setInterval(() => document.querySelector("#clock").textContent = String(performance.now()), 5)</script>';
+    const snapshot = await open();
+    expect(snapshot.elements).toHaveLength(100);
+    expect(snapshot.truncated).toBe(true);
+    expect(snapshot.text.length).toBeLessThanOrEqual(10000);
+    const result = await getJobPage({ action: 'EXTRACT', pageRef: snapshot.pageRef, snapshotRef: snapshot.snapshotRef!, mapping }, context);
+    expect(result).toMatchObject({ status: 'SUCCESS', batch: { count: 120 } });
+  });
+  it('rejects navigation since observation even when the destination has matching rows', async () => {
+    const snapshot = await open();
+    await browsers[0].contexts()[0].pages()[0].goto('https://careers.example.test/other');
+    expect(await getJobPage({ action: 'EXTRACT', pageRef: snapshot.pageRef, snapshotRef: snapshot.snapshotRef!, mapping }, context))
+      .toMatchObject({ status: 'FAILED', error: expect.stringContaining('STALE_SNAPSHOT') });
+  });
+  it('retains task pages beyond a minute and releases only that task idempotently', async () => {
+    const snapshot = await getJobPage({ action: 'OPEN', url: 'https://careers.example.test/jobs' }, context);
+    expect(snapshot.status).toBe('SUCCESS');
+    if (snapshot.status !== 'SUCCESS') return;
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      await getJobPage({ action: 'OBSERVE', pageRef: snapshot.pageRef }, context);
+      await vi.advanceTimersByTimeAsync(61000);
+    } finally { vi.useRealTimers(); }
+    expect(browsers[0].isConnected()).toBe(true);
+    await browserModule.releaseTaskPages(randomUUID());
+    expect(browsers[0].isConnected()).toBe(true);
+    await browserModule.releaseTaskPages(taskId);
+    await browserModule.releaseTaskPages(taskId);
+    expect(browsers[0].isConnected()).toBe(false);
+  });
+  it('releases a failed OPEN that requires takeover', async () => {
+    html = '<h1>Security check</h1>';
+    expect(await getJobPage({ action: 'OPEN', url: 'https://careers.example.test/jobs' }, context))
+      .toMatchObject({ status: 'NEED_TAKEOVER' });
+    expect(browsers[0].isConnected()).toBe(false);
+  });
+  it('releases only selected page refs belonging to the task', async () => {
+    const first = await getJobPage({ action: 'OPEN', url: 'https://careers.example.test/jobs' }, context);
+    const retained = await getJobPage({ action: 'OPEN', url: 'https://careers.example.test/jobs' }, context);
+    const otherTaskId = randomUUID();
+    const other = await getJobPage({ action: 'OPEN', url: 'https://careers.example.test/jobs' }, { ...context, taskId: otherTaskId });
+    expect(first.status).toBe('SUCCESS');
+    expect(retained.status).toBe('SUCCESS');
+    expect(other.status).toBe('SUCCESS');
+    if (first.status !== 'SUCCESS' || retained.status !== 'SUCCESS' || other.status !== 'SUCCESS') return;
+    await browserModule.releaseTaskPages(taskId, []);
+    expect(browsers.every(browser => browser.isConnected())).toBe(true);
+    await browserModule.releaseTaskPages(taskId, [first.pageRef, first.pageRef, other.pageRef, 'missing']);
+    expect(browsers[0].isConnected()).toBe(false);
+    expect(browsers[1].isConnected()).toBe(true);
+    expect(browsers[2].isConnected()).toBe(true);
+    await browserModule.releaseTaskPages(taskId, [first.pageRef]);
+    await browserModule.releaseTaskPages(taskId);
+    expect(browsers[1].isConnected()).toBe(false);
+    expect(browsers[2].isConnected()).toBe(true);
+    await browserModule.releaseTaskPages(otherTaskId);
+    expect(browsers[2].isConnected()).toBe(false);
+  });
+  it('rejects reloading the same URL since observation', async () => {
+    const snapshot = await open();
+    await browsers[0].contexts()[0].pages()[0].reload();
+    expect(await getJobPage({ action: 'EXTRACT', pageRef: snapshot.pageRef, snapshotRef: snapshot.snapshotRef!, mapping }, context))
+      .toMatchObject({ status: 'FAILED' });
+  });
+  it('cancels an in-progress OPEN and closes its browser', async () => {
+    html = '<body></body>';
+    const controller = new AbortController();
+    const pending = getJobPage({ action: 'OPEN', url: 'https://careers.example.test/jobs', timeoutMs: 10000 }, { ...context, signal: controller.signal });
+    await vi.waitFor(() => expect(browsers[0]?.contexts()[0]?.pages().length).toBe(1), { timeout: 5000 });
+    controller.abort();
+    expect(await Promise.race([pending, new Promise(resolve => setTimeout(() => resolve('still running'), 2000))])).toMatchObject({ status: 'TIMED_OUT' });
+    expect(browsers[0].isConnected()).toBe(false);
+  });
+  it('keeps legacy ID identity bytes compatible with prior export journals', () => {
+    expect(browserModule.getJobIdentity({ company: 'ＡＣＭＥ  ', title: 'Engineer', platformJobId: '42', url: 'https://careers.example.test/jobs/42' }, 'https://other.example.test'))
+      .toBe('["acme","https://careers.example.test","42"]');
+  });
+  it('keeps an initially independent page after EXTRACT binds its task, and rejects a different task', async () => {
+    const snapshot = await open();
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      expect(await getJobPage({ action: 'EXTRACT', pageRef: snapshot.pageRef, snapshotRef: snapshot.snapshotRef!, mapping }, context))
+        .toMatchObject({ status: 'SUCCESS' });
+      await vi.advanceTimersByTimeAsync(61000);
+    } finally { vi.useRealTimers(); }
+    expect(await getJobPage({ action: 'OBSERVE', pageRef: snapshot.pageRef }, context)).toMatchObject({ status: 'SUCCESS' });
+    expect(await getJobPage({ action: 'OBSERVE', pageRef: snapshot.pageRef }, { ...context, taskId: randomUUID() }))
+      .toMatchObject({ status: 'FAILED', error: 'PAGE_TASK_MISMATCH' });
+  });
+  it('expires an independent page after inactivity', async () => {
+    const snapshot = await open();
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      await getJobPage({ action: 'OBSERVE', pageRef: snapshot.pageRef });
+      await vi.advanceTimersByTimeAsync(61000);
+    } finally { vi.useRealTimers(); }
+    expect(await getJobPage({ action: 'OBSERVE', pageRef: snapshot.pageRef })).toMatchObject({ status: 'FAILED', error: 'PAGE_REF_NOT_FOUND' });
+  });
+  it('preserves label-controlled radio and checkbox interactions with hidden native controls', async () => {
+    html = '<h1>ACME</h1><input id="remote" type="checkbox" style="display:none"><label for="remote">Remote</label>'
+      + '<input id="intern" type="radio" name="type" style="display:none"><label for="intern">Intern</label>';
+    let snapshot = await open();
+    for (const [role, label] of [['checkbox', 'Remote'], ['radio', 'Intern']]) {
+      const element = snapshot.elements.find(el => el.role === role && el.label === label)!;
+      expect(element).toMatchObject({ checked: false, enabled: true });
+      const result = await getJobPage({ action: 'SET_CHECKED', pageRef: snapshot.pageRef, elementRef: element.elementRef, checked: true });
+      expect(result.status).toBe('SUCCESS');
+      if (result.status !== 'SUCCESS') return;
+      expect(result.elements.find(el => el.role === role && el.label === label)?.checked).toBe(true);
+      snapshot = result;
+    }
+  });
+  it('returns the updated list after a debounced search while unrelated content keeps ticking', async () => {
+    html = rows(1, 1) + '<input type="search" aria-label="Search"><div id="clock"></div><script>'
+      + 'setInterval(() => document.querySelector("#clock").textContent = String(performance.now()), 5);'
+      + 'document.querySelector("input").addEventListener("keydown", e => { if(e.key === "Enter") setTimeout(() => document.querySelector("h2").textContent = "Filtered Engineer", 200); });</script>';
+    const snapshot = await open();
+    const input = snapshot.elements.find(el => el.role === 'textbox')!;
+    const result = await getJobPage({ action: 'FILL', pageRef: snapshot.pageRef, elementRef: input.elementRef, value: 'filtered' });
+    expect(result).toMatchObject({ status: 'SUCCESS', text: expect.stringContaining('Filtered Engineer') });
+  });
+  it('deduplicates ID-less jobs by real URL or normalized title without merging distinct positions', async () => {
+    html = '<meta charset="utf-8"><h1>ACME</h1><article class="job-row"><h2>Engineer</h2><a href="/jobs/a">Details</a></article>'
+      + '<article class="job-row"><h2>Engineer</h2><a href="/jobs/b">Details</a></article>'
+      + '<article class="job-row"><h2>ＡＩ　 Engineer</h2></article>'
+      + '<article class="job-row"><h2>AI Engineer</h2></article>'
+      + '<article class="job-row"><h2>Designer</h2></article>';
+    const batch = await extract();
+    const outputPath = resolve(outputDir, 'without-ids.json');
+    expect(await exportJobs({ batchRefs: [batch.batchRef], format: 'json', outputPath }, context))
+      .toMatchObject({ status: 'SUCCESS', count: 4, addedCount: 4 });
+    expect(JSON.parse(readFileSync(outputPath, 'utf8')).every((job: RawDiscoveredJob) => !('platformJobId' in job))).toBe(true);
+    expect(await exportJobs({ batchRefs: [batch.batchRef], format: 'json', outputPath }, context))
+      .toMatchObject({ status: 'SUCCESS', count: 4, addedCount: 0 });
+  });
+  it('ignores unrelated head scripts and animation styles while retaining page-data validation', async () => {
+    const snapshot = await open();
+    await browsers[0].contexts()[0].pages()[0].evaluate(() => {
+      const script = document.createElement('script'); script.textContent = '/* analytics tick */'; document.head.append(script);
+      document.querySelector('main')!.setAttribute('style', 'transform: translateX(1px)');
+    });
+    const result = await getJobPage({ action: 'EXTRACT', pageRef: snapshot.pageRef, snapshotRef: snapshot.snapshotRef!, mapping }, context);
+    expect(result).toMatchObject({ status: 'SUCCESS', batch: { count: 30 } });
+  });
+  it('does not export hidden template rows or explicitly closed jobs', async () => {
+    html = rows(1, 2) + '<article class="job-row" data-job-id="hidden" hidden><h2>Hidden template</h2></article>'
+      + '<article class="job-row" data-job-id="closed"><h2>Intern</h2><p>no longer accepting applications</p></article>';
+    const batch = await extract();
+    expect(batch).toMatchObject({ count: 2, matchedCount: 3, rejectedCount: 1 });
+  });
+  it('replays a saved extraction after the browser disappears, without creating another batch', async () => {
+    const snapshot = await open();
+    const input = { action: 'EXTRACT' as const, pageRef: snapshot.pageRef, snapshotRef: snapshot.snapshotRef!, mapping };
+    const first = await getJobPage(input, context);
+    expect(first.status).toBe('SUCCESS');
+    await browsers[0].close();
+    const replay = await getJobPage(input, context);
+    expect(replay).toMatchObject({ status: 'SUCCESS' });
+    if (first.status === 'SUCCESS' && replay.status === 'SUCCESS') expect(replay.batch).toEqual(first.batch);
+    expect(batches.size).toBe(1);
+  });
+  it('requires context, page company evidence, valid CSS and declarative attributes; store errors produce no receipt', async () => {
+    const snapshot = await open();
+    const input = { action: 'EXTRACT' as const, pageRef: snapshot.pageRef, snapshotRef: snapshot.snapshotRef!, mapping };
+    expect((await getJobPage(input)).status).toBe('FAILED');
+    for (const invalid of [
+      { ...mapping, company: 'Unknown employer' },
+      { ...mapping, rowSelector: 'document.body.remove()' },
+      { ...mapping, fields: { ...mapping.fields, platformJobId: { selector: '', attribute: 'onclick' } } },
+    ]) expect((await getJobPage({ ...input, mapping: invalid }, context)).status).toBe('FAILED');
+    expect((await getJobPage(input, { taskId, store: { ...store, async saveJobBatch() { throw new Error('disk full'); } } })).status).toBe('FAILED');
+    expect(batches.size).toBe(0);
+  });
+  it.each(['json', 'csv'] as const)('accumulates two pages, deduplicates and replays %s with zero added rows', async format => {
+    const first = await extract();
+    const outputPath = resolve(outputDir, `${randomUUID()}.${format}`);
+    const firstExport = await exportJobs({ batchRefs: [first.batchRef], format, outputPath }, context);
+    expect(firstExport).toMatchObject({ status: 'SUCCESS', count: 30, addedCount: 30, company: 'ACME', batchRefs: [first.batchRef] });
+    html = rows(26, 10);
+    const second = await extract();
+    const secondExport = await exportJobs({ batchRefs: [second.batchRef], format, outputPath, collectionStatus: 'COMPLETE' }, context);
+    expect(secondExport).toMatchObject({ status: 'SUCCESS', count: 35, addedCount: 5, company: 'ACME', collectionStatus: 'COMPLETE' });
+    if (secondExport.status !== 'SUCCESS') return;
+    expect(secondExport.batchRefs).toEqual([first.batchRef, second.batchRef]);
+    expect(secondExport).not.toHaveProperty('content');
+    const content = readFileSync(outputPath, 'utf8');
+    const replay = await exportJobs({ batchRefs: [first.batchRef], format, outputPath }, context);
+    expect(replay).toMatchObject({ status: 'SUCCESS', count: 35, addedCount: 0 });
+    expect(readFileSync(outputPath, 'utf8')).toBe(content);
+  });
+  it('rejects cross-task refs, mixed company refs and different task output ownership without touching the file', async () => {
+    const first = await extract();
+    const outputPath = resolve(outputDir, `${randomUUID()}.json`);
+    expect((await exportJobs({ batchRefs: [first.batchRef], outputPath }, { ...context, taskId: randomUUID() })).status).toBe('FAILED');
+    expect((await exportJobs({ batchRefs: [first.batchRef], outputPath })).status).toBe('FAILED');
+    expect((await exportJobs({ batchRefs: [first.batchRef], outputPath }, context)).status).toBe('SUCCESS');
+    const content = readFileSync(outputPath, 'utf8');
+    const other = { ...batches.get(first.batchRef)!, id: randomUUID(), taskId: randomUUID() };
+    batches.set(other.id, other);
+    expect((await exportJobs({ batchRefs: [other.id], outputPath }, { ...context, taskId: other.taskId })).status).toBe('FAILED');
+    const company = { ...other, id: randomUUID(), taskId, company: 'Other' };
+    batches.set(company.id, company);
+    expect((await exportJobs({ batchRefs: [first.batchRef, company.id], outputPath }, context)).status).toBe('FAILED');
+    expect(readFileSync(outputPath, 'utf8')).toBe(content);
+  });
+  it('rejects script properties instead of silently stripping executable mapping input', async () => {
+    const snapshot = await open();
+    for (const invalid of [
+      { ...mapping, script: 'document.body.remove()' },
+      { ...mapping, fields: { ...mapping.fields, title: { selector: 'h2', script: 'alert(1)' } } },
+    ]) {
+      const result = await getJobPage({ action: 'EXTRACT', pageRef: snapshot.pageRef,
+        snapshotRef: snapshot.snapshotRef!, mapping: invalid }, context);
+      expect(result.status).toBe('FAILED');
+    }
+    expect(batches.size).toBe(0);
+  });
+  it('does not mark failed atomic exports successful, and refuses unknown or externally modified files', async () => {
+    const batch = await extract();
+    const outputPath = resolve(outputDir, `${randomUUID()}.json`);
+    const rename = vi.spyOn(fsPromises, 'rename').mockRejectedValueOnce(new Error('rename denied'));
+    expect((await exportJobs({ batchRefs: [batch.batchRef], outputPath, format: 'json' }, context)).status).toBe('FAILED');
+    expect(existsSync(outputPath)).toBe(false);
+    expect(readdirSync(outputDir)).toEqual([]);
+    rename.mockRestore();
+    expect(await exportJobs({ batchRefs: [batch.batchRef], outputPath, format: 'json' }, context))
+      .toMatchObject({ status: 'SUCCESS', addedCount: 30 });
+    const unknownPath = resolve(outputDir, 'unknown.json');
+    writeFileSync(unknownPath, readFileSync(outputPath));
+    expect((await exportJobs({ batchRefs: [batch.batchRef], outputPath: unknownPath, format: 'json' }, context)).status).toBe('FAILED');
+    writeFileSync(outputPath, 'externally edited');
+    expect((await exportJobs({ batchRefs: [batch.batchRef], outputPath, format: 'json' }, context)).status).toBe('FAILED');
+    expect(readFileSync(outputPath, 'utf8')).toBe('externally edited');
+  });
+  it('keeps equal platform IDs on different origins and rejects store scope leakage', async () => {
+    html = rows(1, 1);
+    const receipt = await extract();
+    const original = batches.get(receipt.batchRef)!;
+    const otherOrigin = { ...original, id: randomUUID(), sourceUrl: 'https://second.example/jobs',
+      jobs: [{ ...original.jobs[0], url: 'https://second.example/jobs/1' }] };
+    batches.set(otherOrigin.id, otherOrigin);
+    const outputPath = resolve(outputDir, `${randomUUID()}.json`);
+    expect(await exportJobs({ batchRefs: [receipt.batchRef], outputPath, format: 'json' }, context))
+      .toMatchObject({ status: 'SUCCESS', count: 2, addedCount: 2 });
+    const leakedStore = { ...store, async getJobBatches() { return [{ ...original, taskId: randomUUID() }]; } };
+    expect((await exportJobs({ batchRefs: [receipt.batchRef], outputPath }, { taskId, store: leakedStore })).status).toBe('FAILED');
+    expect(JSON.parse(readFileSync(outputPath, 'utf8'))).toHaveLength(2);
+  });
+  it.each(['before rename', 'after rename'] as const)('recovers durable PREPARED journal %s across module restart', async crash => {
+    html = rows(1, 1);
+    const receipt = await extract();
+    const outputPath = resolve(outputDir, `${randomUUID()}.json`);
+    const input = { batchRefs: [receipt.batchRef], outputPath, format: 'json' as const };
+    expect(await exportJobs(input, context)).toMatchObject({ status: 'SUCCESS', count: 1, addedCount: 1 });
+    expect([...exports.values()][0]?.status).toBe('COMMITTED');
+    const original = batches.get(receipt.batchRef)!;
+    const next = { ...original, id: randomUUID(), createdAt: new Date(Date.now() + 1000).toISOString(),
+      jobs: [{ ...original.jobs[0], platformJobId: 'job-2', title: 'Engineer 2', url: 'https://careers.example.test/jobs/2' }] };
+    batches.set(next.id, next);
+    const renameFailure = crash === 'before rename' ? vi.spyOn(fsPromises, 'rename').mockRejectedValueOnce(new Error('crash before rename')) : undefined;
+    const failingStore = { ...store, async saveJobExport(record: JobExport) {
+      if (crash === 'after rename' && record.status === 'COMMITTED') throw new Error('crash after rename');
+      await store.saveJobExport(record);
+    } };
+    expect((await exportJobs(input, { taskId, store: failingStore })).status).toBe('FAILED');
+    renameFailure?.mockRestore();
+    const pending = [...exports.values()][0];
+    expect(pending).toMatchObject({ status: 'PREPARED', taskId, company: 'ACME' });
+    expect(pending.identities).toHaveLength(2);
+    expect(pending.previousIdentities).toHaveLength(1);
+    expect(pending.previousDigest).toBeTruthy();
+    expect(JSON.parse(readFileSync(outputPath, 'utf8'))).toHaveLength(crash === 'before rename' ? 1 : 2);
+    vi.resetModules();
+    const restarted = await import('../src/browser.js');
+    expect(await restarted.exportJobs(input, context)).toMatchObject({ status: 'SUCCESS', count: 2,
+      addedCount: crash === 'before rename' ? 1 : 0, batchRefs: [receipt.batchRef, next.id] });
+    expect([...exports.values()][0].status).toBe('COMMITTED');
+    vi.resetModules();
+    expect(await (await import('../src/browser.js')).exportJobs(input, context))
+      .toMatchObject({ status: 'SUCCESS', count: 2, addedCount: 0 });
+  });
+  it('does not touch the output if PREPARED journal persistence fails', async () => {
+    const receipt = await extract();
+    const outputPath = resolve(outputDir, `${randomUUID()}.json`);
+    const failingStore = { ...store, async saveJobExport() { throw new Error('journal unavailable'); } };
+    expect((await exportJobs({ batchRefs: [receipt.batchRef], outputPath }, { taskId, store: failingStore })).status).toBe('FAILED');
+    expect(existsSync(outputPath)).toBe(false);
+    expect(exports.size).toBe(0);
+  });
+  it.each(['heading', 'title', 'logo'] as const)('accepts an observed brand in a %s without relying on the domain', async evidence => {
+    const evidenceHtml = evidence === 'heading' ? '<h1>ACME 招聘</h1>'
+      : evidence === 'title' ? '<title>ACME Careers</title>' : '<img alt="Acme logo" width="40" height="40">';
+    html = rows(1, 1).replace('<h1>Acme</h1>', evidenceHtml);
+    expect(await extract()).toMatchObject({ count: 1 });
+  });
+  it('does not accept a different brand sharing an ASCII prefix', async () => {
+    html = rows(1, 1).replace('<h1>Acme</h1>', '<h1>Acmevil 招聘</h1>');
+    const snapshot = await open();
+    expect(await getJobPage({ action: 'EXTRACT', pageRef: snapshot.pageRef, snapshotRef: snapshot.snapshotRef!, mapping }, context))
+      .toMatchObject({ status: 'FAILED', error: 'COMPANY_NOT_EVIDENCED' });
+  });
+});
 
 describe('getJobPage: 页面原子交互与语义快照探索测试集', () => {
   let server: Server;
@@ -151,6 +610,112 @@ describe('getJobPage: 页面原子交互与语义快照探索测试集', () => {
                       document.getElementById('controlled-status').innerText = '搜索已触发: ' + reactStateKeyword;
                     } else {
                       document.getElementById('controlled-status').innerText = '未检测到关键词状态更新(受控组件脱节)';
+                    }
+                  });
+                </script>
+              </body>
+            </html>
+          `);
+          return;
+        }
+
+        // 5. 飞书 ATS 骨架态与零岗防抖靶场：初次加载为 loading 与开启新的工作（0），延迟后变为开启新的工作（566）
+        if (url.pathname === '/feishu-skeleton') {
+          res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+          res.end(`
+            <!DOCTYPE html>
+            <html>
+              <head><title>飞书ATS靶场 - 校园招聘</title></head>
+              <body>
+                <header><h1>飞书招聘</h1></header>
+                <div id="container">
+                  <div class="globalLoading__4ad811">开启新的工作（0）</div>
+                </div>
+                <script>
+                  setTimeout(() => {
+                    document.getElementById('container').innerHTML = '<h2>开启新的工作（566）</h2><div class="job-item"><h3>算法实习生</h3><p>地点：北京</p></div>';
+                  }, 400);
+                </script>
+              </body>
+            </html>
+          `);
+          return;
+        }
+
+        // 6. 百度 Brick UI 异构纯图标分页靶场：前置 110 个可交互元素触发 100 元素截断，底部分页为无文字纯 SVG 按钮
+        if (url.pathname === '/brick-pagination') {
+          res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+          const dummyButtons = Array.from({ length: 110 }, (_, i) => `<button class="card-btn">操作${i}</button>`).join('');
+          res.end(`
+            <!DOCTYPE html>
+            <html>
+              <head><title>百度Brick UI靶场</title></head>
+              <body>
+                <div class="job-list">${dummyButtons}</div>
+                <div class="brick-pagination">
+                  <div class="brick-pagination-inner">
+                    <div class="brick-pagination-page-number">
+                      <button disabled="" class="brick-button brick-pagination-page-number-move brick-button-disabled brick-button-icon-only">
+                        <i class="brick-icon"><svg><path d="M543 31z"></path></svg></i>
+                      </button>
+                      <button class="brick-button brick-pagination-page-number-item">1</button>
+                      <button class="brick-button brick-pagination-page-number-item">2</button>
+                      <button class="brick-button brick-pagination-page-number-move brick-button-icon-only">
+                        <i class="brick-icon"><svg><path d="M225 737z"></path></svg></i>
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              </body>
+            </html>
+          `);
+          return;
+        }
+
+        // 7. 腾讯 Element UI 分页靶场：包含 .btn-next 与 .btn-prev 纯图标按钮
+        if (url.pathname === '/element-pagination') {
+          res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+          const dummyButtons = Array.from({ length: 110 }, (_, i) => `<button class="card-btn">岗位${i}</button>`).join('');
+          res.end(`
+            <!DOCTYPE html>
+            <html>
+              <head><title>Element UI分页靶场</title></head>
+              <body>
+                <div class="job-list">${dummyButtons}</div>
+                <div class="el-pagination">
+                  <button type="button" disabled="disabled" class="btn-prev"><i class="el-icon el-icon-arrow-left"></i></button>
+                  <ul class="el-pager"><li class="number active">1</li><li class="number">2</li></ul>
+                  <button type="button" class="btn-next"><i class="el-icon el-icon-arrow-right"></i></button>
+                </div>
+              </body>
+            </html>
+          `);
+          return;
+        }
+
+        // 8. 自动跨页翻页提取靶场
+        if (url.pathname === '/multi-page-jobs') {
+          res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+          res.end(`
+            <!DOCTYPE html>
+            <html>
+              <head><title>小米 招聘官网</title></head>
+              <body>
+                <h1>小米</h1>
+                <div id="list">
+                  <div class="job"><span class="title">岗位1</span></div>
+                  <div class="job"><span class="title">岗位2</span></div>
+                </div>
+                <button id="next-page" class="btn-next">下一页</button>
+                <script>
+                  let page = 1;
+                  document.getElementById('next-page').addEventListener('click', () => {
+                    page++;
+                    if (page === 2) {
+                      document.getElementById('list').innerHTML = '<div class="job"><span class="title">岗位3</span></div><div class="job"><span class="title">岗位4</span></div>';
+                    } else if (page === 3) {
+                      document.getElementById('list').innerHTML = '<div class="job"><span class="title">岗位5</span></div>';
+                      document.getElementById('next-page').setAttribute('disabled', 'disabled');
                     }
                   });
                 </script>
@@ -404,6 +969,102 @@ describe('getJobPage: 页面原子交互与语义快照探索测试集', () => {
 
     // 断言搜索已成功被触发并携带了填入的关键词，严防受控组件状态脱节
     expect(clickRes.text).toContain('搜索已触发: Agent');
+  }, 20000);
+
+  it('TC-PAGE-10 (骨架态与零岗防抖): 遇到飞书ATS loading 或初次零岗占位文案时，等待异步刷新完成', async () => {
+    const pageUrl = `${baseUrl}/feishu-skeleton`;
+    const res = await getJobPage({ action: 'OPEN', url: pageUrl, timeoutMs: 15000 });
+    expect(res.status).toBe('SUCCESS');
+    if (res.status === 'SUCCESS') {
+      expect(res.text).toContain('开启新的工作（566）');
+      expect(res.text).toContain('算法实习生');
+    }
+  }, 20000);
+
+  it('TC-PAGE-11 (截断保全与位置语义识别): 面对超过100元素截断与无文字纯图标分页按钮时，成功置换并识别上下页', async () => {
+    const pageUrl = `${baseUrl}/brick-pagination`;
+    const res = await getJobPage({ action: 'OPEN', url: pageUrl, timeoutMs: 15000 });
+    expect(res.status).toBe('SUCCESS');
+    if (res.status === 'SUCCESS') {
+      expect(res.truncated).toBe(true);
+      expect(res.elements.length).toBeLessThanOrEqual(100);
+
+      const nextBtn = res.elements.find((e) => e.label === '下一页');
+      expect(nextBtn).toBeDefined();
+      expect(nextBtn?.role).toBe('button');
+      expect(nextBtn?.enabled).toBe(true);
+
+      const prevBtn = res.elements.find((e) => e.label === '上一页');
+      expect(prevBtn).toBeDefined();
+      expect(prevBtn?.role).toBe('button');
+      expect(prevBtn?.enabled).toBe(false);
+    }
+  }, 20000);
+
+  it('TC-PAGE-12 (Element UI 分页按钮识别): 面对 Element UI 框架的 .btn-next 与 .btn-prev 纯图标分页按钮，准确识别上下页', async () => {
+    const pageUrl = `${baseUrl}/element-pagination`;
+    const res = await getJobPage({ action: 'OPEN', url: pageUrl, timeoutMs: 15000 });
+    expect(res.status).toBe('SUCCESS');
+    if (res.status === 'SUCCESS') {
+      expect(res.truncated).toBe(true);
+
+      const nextBtn = res.elements.find((e) => e.label === '下一页');
+      expect(nextBtn).toBeDefined();
+      expect(nextBtn?.role).toBe('button');
+      expect(nextBtn?.enabled).toBe(true);
+
+      const prevBtn = res.elements.find((e) => e.label === '上一页');
+      expect(prevBtn).toBeDefined();
+      expect(prevBtn?.role).toBe('button');
+      expect(prevBtn?.enabled).toBe(false);
+    }
+  }, 20000);
+
+  it('TC-PAGE-15 (自动跨页翻页提取): 在 EXTRACT 时提供 nextPageSelector，驱动底层自动连续翻页合并批次', async () => {
+    const openRes = await getJobPage({
+      action: 'OPEN',
+      url: `${baseUrl}/multi-page-jobs`,
+    });
+    expect(openRes.status).toBe('SUCCESS');
+    if (openRes.status !== 'SUCCESS') return;
+
+    const fakeTaskId = randomUUID();
+    const fakeStore = {
+      saveJobBatch: vi.fn().mockResolvedValue(undefined),
+      getJobBatch: vi.fn(),
+      getJobBatches: vi.fn().mockResolvedValue([]),
+    };
+
+    const extractRes = await getJobPage({
+      action: 'EXTRACT',
+      pageRef: openRes.pageRef,
+      snapshotRef: openRes.snapshotRef!,
+      mapping: {
+        rowSelector: '.job',
+        company: '小米',
+        fields: { title: { selector: '.title' } },
+      },
+      nextPageSelector: '#next-page',
+      maxPages: 5,
+    }, { taskId: fakeTaskId, store: fakeStore as any });
+
+    if (extractRes.status === 'FAILED') console.error('extractRes failed with error:', extractRes.error);
+    expect(extractRes.status).toBe('SUCCESS');
+    if (extractRes.status !== 'SUCCESS') return;
+
+    // 验证自动翻页合并了第 1 页、第 2 页、第 3 页的所有岗位 (共 5 岗)
+    expect(extractRes.batch?.count).toBe(5);
+    expect(fakeStore.saveJobBatch).toHaveBeenCalledWith(
+      expect.objectContaining({
+        company: '小米',
+        jobs: expect.arrayContaining([
+          expect.objectContaining({ title: '岗位1' }),
+          expect.objectContaining({ title: '岗位3' }),
+          expect.objectContaining({ title: '岗位5' }),
+        ]),
+      }),
+      undefined
+    );
   }, 20000);
 });
 
@@ -789,5 +1450,59 @@ describe('webSearch: 网页搜索引擎检索驱动 (Serper API) 测试集', () 
     if (res.status === 'FAILED') {
       expect(res.error).toContain('503');
     }
+  });
+
+  it('TC-SERPER-09 (领域参数加权与聚合过滤): 支持 siteDomains 域名限定、中介过滤与 portalType 专属大厅加权', async () => {
+    globalThis.fetch = vi.fn().mockResolvedValue({
+      ok: true,
+      status: 200,
+      json: async () => ({
+        organic: [
+          {
+            title: '牛客网 - 小米实习面经',
+            link: 'https://www.nowcoder.com/discuss/123',
+            snippet: '小米实习笔试面试讨论',
+          },
+          {
+            title: '探索机会 | 小米招聘',
+            link: 'https://hr.xiaomi.com/website/opportunities.html?city=深圳&project=实习',
+            snippet: '普通招聘展示页',
+          },
+          {
+            title: '小米实习生招聘 - 飞书',
+            link: 'https://xiaomi.jobs.f.mioffice.cn/internship/',
+            snippet: '小米专有实习招聘大厅，566个在招岗位',
+          },
+          {
+            title: '2026实习大狂欢 - 落地单页',
+            link: 'https://hr.xiaomi.com/land.html?pageId=99',
+            snippet: '营销落地专题',
+          },
+        ],
+      }),
+    });
+
+    const res = await webSearch({
+      query: '小米 实习 招聘',
+      siteDomains: ['mi.com', 'xiaomi.com', 'mioffice.cn'],
+      excludeAggregators: true,
+      portalType: 'internship',
+    });
+
+    expect(res.status).toBe('SUCCESS');
+    if (res.status !== 'SUCCESS') return;
+
+    // 1. 第三方聚合平台 (nowcoder.com) 必须被自动过滤
+    expect(res.results.some((r) => r.url.includes('nowcoder.com'))).toBe(false);
+
+    // 2. 所有保留的结果必须符合 siteDomains 白名单
+    expect(res.results.every((r) => r.domainMatch === true)).toBe(true);
+
+    // 3. 专有实习大厅必须被赋予 isJobHub 属性并排在第一位 (击败普通 opportunities 与营销落地页)
+    expect(res.results[0].url).toBe('https://xiaomi.jobs.f.mioffice.cn/internship/');
+    expect(res.results[0].isJobHub).toBe(true);
+
+    // 4. 营销落地页必须被排在最后
+    expect(res.results[res.results.length - 1].url).toContain('land.html');
   });
 });

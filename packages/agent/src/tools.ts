@@ -1,5 +1,5 @@
 import { z } from 'zod';
-export { webSearch, getJobPage, exportJobs } from '../../infrastructure/src/browser.js';
+export { webSearch, getJobPage, exportJobs, getJobIdentity, releaseTaskPages } from '../../infrastructure/src/browser.js';
 import {
   registryToolInputSchema, toolFailureSchema,
   type RegistryToolInput, type ToolRegistryPort, type Task,

@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { modelMessageSchema, type ModelMessage, type ModelPort as ModelContract } from '@paochi/contracts';
+import { modelMessageSchema, type ModelFailureDiagnostic, type ModelMessage, type ModelPort as ModelContract } from '@paochi/contracts';
 
 type Options = ConstructorParameters<ModelContract>[0];
 type Input = Parameters<ModelContract['callModel']>[0];
@@ -15,11 +15,14 @@ export class ModelPort {
 
   async callModel(params: Input): Promise<Output> {
     const options = this.options;
-    const controller = new AbortController();
+    const started = Date.now();
+    const totalController = new AbortController();
     const timeout = options.timeout ?? 90_000;
+    const firstByteTimeout = options.firstByteTimeoutMs ?? 60_000;
+    const idleTimeout = options.idleTimeoutMs ?? 30_000;
     const retries = options.max_retries ?? 2;
     const failure = (message: string, retryable: boolean) => Object.assign(new Error(message), { retryable });
-    if (!Number.isFinite(timeout) || timeout <= 0 || !Number.isInteger(retries) || retries < 0) {
+    if ([timeout, firstByteTimeout, idleTimeout].some(value => !Number.isFinite(value) || value <= 0) || !Number.isInteger(retries) || retries < 0) {
       throw failure('模型超时必须为正数，重试次数必须为非负整数。', false);
     }
     if (!['Response', 'Chat-Completetions', 'Anthropic Messeages'].includes(options.protocol)) {
@@ -56,21 +59,77 @@ export class ModelPort {
       throw failure('模型消息或工具定义不符合契约。', false);
     }
 
-    const timer = setTimeout(() => controller.abort(), timeout);
+    let totalReason: ModelFailureDiagnostic['reason'] | undefined;
+    const stopTotal = (reason: 'TOTAL_TIMEOUT' | 'CANCELLED') => {
+      if (totalController.signal.aborted) return;
+      totalReason = reason;
+      totalController.abort(new DOMException(reason, 'AbortError'));
+    };
+    const cancel = () => stopTotal('CANCELLED');
+    params.signal?.addEventListener('abort', cancel, { once: true });
+    if (params.signal?.aborted) cancel();
+    const timer = setTimeout(() => stopTotal('TOTAL_TIMEOUT'), Math.max(0, timeout - (Date.now() - started)));
     try {
       for (let attempt = 0; ; attempt++) {
         let response: Response | undefined;
+        const attemptStarted = Date.now();
+        const controller = new AbortController();
+        let phaseReason: ModelFailureDiagnostic['reason'] | undefined;
+        let receivedBytes = 0;
+        let firstByteAt: number | undefined;
+        let lastReceiveAt: number | undefined;
+        let text = '';
+        let reasoning = '';
+        const calls = new Map<string, { id: string; name: string; arguments: string }>();
+        const forwardAbort = () => controller.abort(totalController.signal.reason);
+        totalController.signal.addEventListener('abort', forwardAbort, { once: true });
+        if (totalController.signal.aborted) forwardAbort();
+        const stopPhase = (reason: 'FIRST_BYTE_TIMEOUT' | 'IDLE_TIMEOUT') => {
+          if (controller.signal.aborted) return;
+          phaseReason = reason;
+          controller.abort(new DOMException(reason, 'AbortError'));
+        };
+        let phaseTimer = setTimeout(() => stopPhase('FIRST_BYTE_TIMEOUT'), firstByteTimeout);
+        const diagnosticError = (error: unknown) => {
+          const reason = phaseReason ?? totalReason ?? (response && !response.ok ? 'HTTP_ERROR'
+            : error instanceof SyntaxError ? 'PARSE_ERROR' : error instanceof TypeError ? 'NETWORK_ERROR' : 'RESPONSE_ERROR');
+          const aborted = controller.signal.aborted || totalController.signal.aborted;
+          const retryable = aborted ? reason !== 'CANCELLED' : error instanceof Error && 'retryable' in error
+            ? error.retryable === true : error instanceof TypeError;
+          const cause = error instanceof Error ? error : new Error('模型调用失败');
+          const safe = Object.assign(new Error(aborted ? (reason === 'CANCELLED' ? '模型调用已取消。' : `模型调用超时（${reason}）。`)
+            : error instanceof Error && 'retryable' in error ? error.message
+              : error instanceof SyntaxError ? '模型返回了无效 JSON。' : '模型请求或响应处理失败。', { cause }), { retryable });
+          let errorCode: string | undefined;
+          const seen = new Set<Error>();
+          for (let current: unknown = cause; current instanceof Error && !seen.has(current); current = current.cause) {
+            seen.add(current);
+            if ('code' in current && (typeof current.code === 'string' || typeof current.code === 'number')) {
+              errorCode = String(current.code);
+              break;
+            }
+          }
+          const diagnostic: ModelFailureDiagnostic = {
+            reason, attempt: attempt + 1, elapsedMs: Date.now() - started, attemptElapsedMs: Date.now() - attemptStarted,
+            firstByteMs: firstByteAt === undefined ? undefined : firstByteAt - attemptStarted,
+            lastReceiveAgoMs: lastReceiveAt === undefined ? undefined : Date.now() - lastReceiveAt,
+            receivedBytes, textCharacters: text.length,
+            reasoningCharacters: reasoning.length,
+            toolArgumentCharacters: [...calls.values()].reduce((sum, call) => sum + call.arguments.length, 0),
+            httpStatus: response?.status, errorName: cause.name,
+            errorCode,
+          };
+          return Object.assign(safe, { diagnostic });
+        };
         try {
+          controller.signal.throwIfAborted();
           response = await (options.protocol === 'Anthropic Messeages'
             ? this.callAnthropic(messages, tools, controller.signal)
             : this.callOpenAI(messages, tools, controller.signal));
           if (!response.ok) {
-            const errorBody = await response.text().catch(() => '');
-            throw failure(`模型请求失败（HTTP ${response.status}）: ${errorBody}`,
+            throw failure(`模型请求失败（HTTP ${response.status}）`,
               [408, 409, 429].includes(response.status) || response.status >= 500);
           }
-          let text = '';
-          const calls = new Map<string, { id: string; name: string; arguments: string }>();
           let complete = false;
           const record = (value: unknown): Record<string, unknown> => {
             if (!value || typeof value !== 'object' || Array.isArray(value)) {
@@ -111,6 +170,7 @@ export class ModelPort {
             } else if (options.protocol === 'Response') {
               const type = string(data.type);
               if (type === 'response.output_text.delta') text += string(data.delta);
+              if (type === 'response.reasoning_summary_text.delta' || type === 'response.reasoning_text.delta') reasoning += string(data.delta);
               if (type === 'response.output_item.added' || type === 'response.output_item.done') {
                 const item = record(data.item);
                 if (item.type === 'function_call') {
@@ -171,27 +231,41 @@ export class ModelPort {
             }
           };
 
-          if (response.headers.get('content-type')?.includes('text/event-stream')) {
-            if (!response.body) throw failure('模型响应流为空。', true);
-            const reader = response.body.getReader();
-            const decoder = new TextDecoder();
-            let pending = '';
-            let dataLines: string[] = [];
-            const line = (value: string) => {
-              if (value === '') {
-                if (dataLines.length > 0) {
-                  const payload = dataLines.join('\n');
-                  dataLines = [];
-                  if (payload === '[DONE]') complete = true;
-                  else consume(JSON.parse(payload), true);
+          if (!response.body) throw failure('模型响应流为空。', true);
+          const reader = response.body.getReader();
+          const readChunk = async () => {
+            controller.signal.throwIfAborted();
+            const chunk = await reader.read();
+            controller.signal.throwIfAborted();
+            if (chunk.value?.byteLength) {
+              const now = Date.now();
+              firstByteAt ??= now;
+              lastReceiveAt = now;
+              receivedBytes += chunk.value.byteLength;
+              clearTimeout(phaseTimer);
+              phaseTimer = setTimeout(() => stopPhase('IDLE_TIMEOUT'), idleTimeout);
+            }
+            return chunk;
+          };
+          try {
+            if (response.headers.get('content-type')?.includes('text/event-stream')) {
+              const decoder = new TextDecoder();
+              let pending = '';
+              let dataLines: string[] = [];
+              const line = (value: string) => {
+                if (value === '') {
+                  if (dataLines.length > 0) {
+                    const payload = dataLines.join('\n');
+                    dataLines = [];
+                    if (payload === '[DONE]') complete = true;
+                    else consume(JSON.parse(payload), true);
+                  }
+                } else if (value.startsWith('data:')) {
+                  dataLines.push(value.slice(5).replace(/^ /, ''));
                 }
-              } else if (value.startsWith('data:')) {
-                dataLines.push(value.slice(5).replace(/^ /, ''));
-              }
-            };
-            try {
+              };
               while (true) {
-                const { value, done } = await reader.read();
+                const { value, done } = await readChunk();
                 pending += decoder.decode(value, { stream: !done });
                 let end: number;
                 while ((end = pending.search(/[\r\n]/)) >= 0) {
@@ -208,13 +282,20 @@ export class ModelPort {
                   break;
                 }
               }
-            } finally {
-              await reader.cancel().catch(() => {});
-              reader.releaseLock();
+              if (!complete) throw failure('模型响应流意外中断。', true);
+            } else {
+              const decoder = new TextDecoder();
+              let body = '';
+              for (;;) {
+                const { value, done } = await readChunk();
+                body += decoder.decode(value, { stream: !done });
+                if (done) break;
+              }
+              consume(JSON.parse(body), false);
             }
-            if (!complete) throw failure('模型响应流意外中断。', true);
-          } else {
-            consume(await response.json(), false);
+          } finally {
+            await reader.cancel().catch(() => {});
+            reader.releaseLock();
           }
           for (const call of calls.values()) {
             if (!call.id || !call.name || !call.arguments) throw failure('模型返回了不完整的工具调用。', false);
@@ -224,28 +305,32 @@ export class ModelPort {
           return { ...(text ? { text } : {}), ...(calls.size ? { tool_calls: [...calls.values()] } : {}) };
         } catch (error) {
           if (response?.body && !response.body.locked) await response.body.cancel().catch(() => {});
-          if (controller.signal.aborted) throw failure('模型调用超时。', true);
-          const retryable = error instanceof Error && 'retryable' in error
-            ? error.retryable === true : error instanceof TypeError;
-          const safeError = error instanceof Error && 'retryable' in error
-            ? error : failure(error instanceof SyntaxError ? '模型返回了无效 JSON。' : '模型请求或响应处理失败。', retryable);
-          if (!retryable || attempt >= retries) throw safeError;
-          await new Promise<void>((resolve, reject) => {
-            const abort = () => {
-              clearTimeout(wait);
-              reject(failure('模型调用超时。', true));
-            };
-            const wait = setTimeout(() => {
-              controller.signal.removeEventListener('abort', abort);
-              resolve();
-            }, Math.min(500 * 2 ** attempt, timeout));
-            controller.signal.addEventListener('abort', abort, { once: true });
-            if (controller.signal.aborted) abort();
-          });
+          clearTimeout(phaseTimer);
+          const safeError = diagnosticError(error);
+          if (controller.signal.aborted || !safeError.retryable || attempt >= retries) throw safeError;
+          try {
+            await new Promise<void>((resolve, reject) => {
+              const abort = () => {
+                clearTimeout(wait);
+                totalController.signal.removeEventListener('abort', abort);
+                reject(totalController.signal.reason);
+              };
+              const wait = setTimeout(() => {
+                totalController.signal.removeEventListener('abort', abort);
+                resolve();
+              }, Math.min(500 * 2 ** attempt, timeout));
+              totalController.signal.addEventListener('abort', abort, { once: true });
+              if (totalController.signal.aborted) abort();
+            });
+          } catch (waitError) { throw diagnosticError(waitError); }
+        } finally {
+          clearTimeout(phaseTimer);
+          totalController.signal.removeEventListener('abort', forwardAbort);
         }
       }
     } finally {
       clearTimeout(timer);
+      params.signal?.removeEventListener('abort', cancel);
     }
   }
 

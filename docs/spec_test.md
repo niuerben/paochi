@@ -91,8 +91,22 @@
 | **TC-SEARCH-CONTRACT-01** | 检索入参设防与默认条数填充 | 验证 `webSearchInputSchema`：`limit` 缺省自动填充为 10，支持显式 1~50，严格拦截空字符串 query 与越界 limit。 | `webSearchInputSchema` |
 | **TC-SEARCH-CONTRACT-02** | 出参可辨识联合分支与链接安全 | 验证 `webSearchOutputSchema`：`SUCCESS` 分支包含结果数组且 URL 强制 HTTPS，同时支持 `NEED_TAKEOVER`/`TIMED_OUT`/`FAILED` 异常分支。 | `webSearchOutputSchema` |
 | **TC-SEARCH-CONTRACT-03** | 工具元信息完备与只读单函数对齐 | 断言 `browserToolSpecs.webSearch` 描述准确、`write: false`（只读查询）、严格对齐底层单一执行函数入参出参，并能通过 `browserToolResultSchema` 包装。 | `browserToolSpecs.webSearch`<br>`browserToolResultSchema` |
+| **TC-SEARCH-CONTRACT-04** | 检索领域参数设防默认解析 | 验证 `webSearchInputSchema`：支持目标域名白名单 `siteDomains`（上限20）、中介过滤 `excludeAggregators`、大厅类型 `portalType`（general/job_hub/internship）设防与默认值。 | `webSearchInputSchema` |
+| **TC-SEARCH-CONTRACT-05** | 领域结果元数据向前兼容 | 验证 `webSearchResultItemSchema`：支持携带可选的 `domainMatch` 与 `isJobHub` 领域标记，兼容原有基础检索结果。 | `webSearchResultItemSchema` |
 
 ### 2.6 真实大模型 Agent 运行时实弹冒烟测试集 (`packages/agent/test/smoke/`)
+
+### 2.7 真实基线
+
+根据生产环境实地验证与截图取证，四大核心企业岗位采集设立如下强制基准线：
+
+| 企业名称 | 真实大厅地址 | 核心机制要求 | 预期岗位基准 |
+| :--- | :--- | :--- | :--- |
+| **小米** | `https://xiaomi.jobs.f.mioffice.cn/internship/` | 锁定飞书招聘实习门户，识别 `/internship/` 顶级权重，规避仅 7 岗的 `hr.xiaomi.com` | $\ge 500$ 岗位 (实测 566 岗) |
+| **百度** | `https://talent.baidu.com/jobs/list` | 识别左侧【实习生招聘】面板并主动激活【日常实习项目】单选，防范未筛选抽取 | $\ge 500$ 岗位 (实测 525 岗) |
+| **腾讯** | `https://join.qq.com/post.html?query=p_104` | 惩罚抑制 11 岗的 `land.html`，绑定 `post.html`，识别 Element UI `.btn-next` 翻页器 | $\ge 70$ 岗位 (8 页列表) |
+
+---
 
 独立于日常离线测试，专门用于在真实外网与真实大模型环境下验证 `SearchAgent` 的自主探索、工具调度与岗位抽取交付：
 
@@ -119,6 +133,13 @@
 | **TC-PAGE-04** | 条件输入填充 (FILL) | 传入输入框 `elementRef` 与 `value` 填充搜索词，配合后续点击提交，断言页面正文反映搜索词已注入。 | AC-INFRA-03<br>`getJobPageInputSchema (FILL)` |
 | **TC-PAGE-05** | 筛选状态切换 (SET_CHECKED) | 传入复选框 `elementRef` 与 `checked: true`，断言页面状态成功反映筛选状态已开启。 | AC-INFRA-03<br>`getJobPageInputSchema (SET_CHECKED)` |
 | **TC-PAGE-06** | 逆风安全接管 (NEED_TAKEOVER) | 遭遇 403 阻碍或滑块验证挑战时，驱动不得崩溃，必须精准结构化返回 `status: 'NEED_TAKEOVER'` 与对应阻碍类型。 | AC-INFRA-04<br>`getJobPageOutputSchema` |
+| **TC-PAGE-10** | 骨架态异步零岗防抖 | 遇到飞书 ATS loading 骨架态或初次零岗占位文案时，等待异步刷新完成。 | AC-INFRA-03<br>`getJobPageInputSchema (OPEN)` |
+| **TC-PAGE-11** | 截断保全位置语义识别 | 面对单页交互元素超过 100 硬上限触发截断且分页按钮为纯 SVG/无文字异构 UI 时，成功执行保全置换并依首末位置精准识别“上一页”与“下一页”。 | AC-INFRA-03<br>`getJobPageInputSchema (OPEN)` |
+| **TC-PAGE-12** | Element UI分页识别 | 面对 Element UI 框架下的纯图标 `.btn-next` 与 `.btn-prev` 分页按钮，准确提取并赋予标准“上一页”与“下一页”语义标签。 | AC-INFRA-03<br>`getJobPageInputSchema (OPEN)` |
+| **TC-PAGE-13** | 头部大厂真实门户优选 | 面对同时存在的普通展示页与飞书专属实习大厅（如 `xiaomi.jobs.f.mioffice.cn/internship/`），优先命中真实岗位大厅（基线 500+ 岗）。 | AC-INFRA-03<br>`isJobHub` |
+| **TC-PAGE-14** | 实习类别交互筛选触发 | 针对多级复合筛选面板（如百度 `talent.baidu.com` 的“日常实习项目”），准确定位并激活筛选器，确保展现 500+ 真实在招岗位。 | AC-INFRA-03<br>`getJobPageInputSchema (CLICK)` |
+| **TC-PAGE-15** | 自动跨页翻页提取合并 | 在 `EXTRACT` 动作传入 `nextPageSelector` 与 `maxPages` 时，底层驱动自动连续点击翻页并聚合多页 `JobBatch`，返回合并后岗位。 | AC-INFRA-03<br>`getJobPageInputSchema (EXTRACT)` |
+| **TC-PAGE-16** | 真实编号智能推导设防 | 在 `EXTRACT` 流程中，卡片缺少独立编号节点时，能从 URL 路径（如阿里、Moka）及文本正则特征（如讯飞、商汤）中提取真实 `platformJobId`；无证据时保持缺省，不伪造字段。 | AC-INFRA-03<br>`getJobPageInputSchema (EXTRACT)` |
 
 #### 3.1.2 岗位数据导出落盘 (exportJobs)
 
@@ -143,6 +164,7 @@
 | **TC-SERPER-06** | 配额耗尽与限流鉴别 (429) | Mock 429 Too Many Requests，结构化返回 `status: 'FAILED'` 且包含 429 错误说明。 | `webSearchOutputSchema (FAILED)` |
 | **TC-SERPER-07** | 请求超时与网络熔断 (Timeout) | 模拟超时触发 `AbortSignal`，受控映射为 `status: 'TIMED_OUT'`。 | `webSearchOutputSchema (TIMED_OUT)` |
 | **TC-SERPER-08** | 上游网关崩溃容错 (5xx) | Mock 500/503 异常，捕获并结构化返回 `status: 'FAILED'`，杜绝未捕获崩溃。 | `webSearchOutputSchema (FAILED)` |
+| **TC-SERPER-09** | 领域参数加权聚合过滤 | 传入 `siteDomains`、`excludeAggregators: true` 与 `portalType: 'internship'` 时，过滤第三方聚合站，锁定飞书专有实习大厅（`mioffice.cn`）置顶，压制落地页。 | `webSearch` 驱动实现<br>`WebSearchInput` |
 
 ### 3.2 真实招聘源实弹冒烟测试集 (`packages/infrastructure/test/smoke/`)
 

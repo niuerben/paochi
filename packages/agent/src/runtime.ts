@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { resolve } from 'node:path';
-import { ToolRegistry, webSearch, getJobPage, exportJobs } from './tools.js';
+import { ToolRegistry, webSearch, getJobPage, exportJobs, getJobIdentity, releaseTaskPages } from './tools.js';
 import {
   claimInputSchema,
   claimOutputSchema,
@@ -93,6 +93,10 @@ export class AgentRuntime {
 
     for (;;) {
       task = await this.guard(run);
+      if (checkpoint.phase === 'MODEL' && await this.prepareTools(task, checkpoint)) {
+        checkpoint.phase = 'TOOLS';
+        await this.save(run, checkpoint);
+      }
       if (Date.now() - started >= this.runtimePolicy.maxRunDurationMs) {
         return this.commit(task, run, checkpoint, 'QUEUED', 'RUN_TIMEOUT');
       }
@@ -141,7 +145,7 @@ export class AgentRuntime {
             await this.deps.store.saveToolExecution(toolExecutionSchema.parse({
               id: randomUUID(), version: 1, createdAt: now, updatedAt: now,
               taskId: task.id, callId: call.id, name: call.name, inputHash, result,
-            }));
+            }), { runId: run.id, generation: run.generation });
           }
 
           checkpoint.messages.push({
@@ -167,6 +171,11 @@ export class AgentRuntime {
         }
         checkpoint.phase = 'MODEL';
         await this.save(run, checkpoint);
+        if (await this.prepareTools(task, checkpoint)) {
+          checkpoint.phase = 'TOOLS';
+          await this.save(run, checkpoint);
+          continue;
+        }
       }
 
       task = await this.guard(run);
@@ -206,10 +215,17 @@ export class AgentRuntime {
           messages, tools: this.deps.tools?.getDefinitions(),
         });
       } catch (error) {
+        const diagnostic = error instanceof Error && 'diagnostic' in error ? error.diagnostic : undefined;
+        const failureLog = { taskId: task.id, runId: run.id, modelCall: run.modelCalls,
+          errorName: error instanceof Error ? error.name : 'UnknownError', diagnostic };
         if (error instanceof Error && error.message === 'RUN_TIMEOUT') {
           return this.commit(task, run, checkpoint, 'QUEUED', 'RUN_TIMEOUT');
         }
-        if (error instanceof Error && 'retryable' in error && error.retryable === true && ++modelFailures <= 2) continue;
+        if (error instanceof Error && 'retryable' in error && error.retryable === true) {
+          if (++modelFailures <= 2) continue;
+          console.warn('[ModelRetryExhausted]', failureLog);
+          return this.commit(task, run, checkpoint, 'QUEUED', 'MODEL_RETRY_EXHAUSTED');
+        }
         throw error;
       }
       modelFailures = 0;
@@ -239,32 +255,46 @@ export class AgentRuntime {
     return false;
   }
 
+  protected async prepareTools(_task: Task, _checkpoint: Checkpoint): Promise<boolean> { return false; }
+
   private async invokeModel(
     run: Run, deadline: number, params: Parameters<ModelPort['callModel']>[0],
   ): ReturnType<ModelPort['callModel']> {
     if (Date.now() >= deadline) throw new Error('RUN_TIMEOUT');
-    const pending = this.deps.model.callModel(params).then(
-      (value) => ({ kind: 'result' as const, value }),
-      (error: unknown) => ({ kind: 'error' as const, error }),
-    );
-    for (;;) {
-      const remaining = deadline - Date.now();
-      if (remaining <= 0) throw new Error('RUN_TIMEOUT');
-      let timer: ReturnType<typeof setTimeout> | undefined;
-      const tick = new Promise<{ kind: 'tick' }>((resolve) => {
-        timer = setTimeout(() => resolve({ kind: 'tick' }), Math.min(remaining, Math.max(1, this.runtimePolicy.heartbeatIntervalMs)));
-      });
-      const result = await Promise.race([pending, tick]);
+    const controller = new AbortController();
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    try {
+      const pending = this.deps.model.callModel({ ...params, signal: controller.signal }).then(
+        (value) => ({ kind: 'result' as const, value }),
+        (error: unknown) => ({ kind: 'error' as const, error }),
+      );
+      for (;;) {
+        const remaining = deadline - Date.now();
+        if (remaining <= 0) throw new Error('RUN_TIMEOUT');
+        const tick = new Promise<{ kind: 'tick' }>((resolve) => {
+          timer = setTimeout(() => resolve({ kind: 'tick' }), Math.min(remaining, Math.max(1, this.runtimePolicy.heartbeatIntervalMs)));
+        });
+        const result = await Promise.race([pending, tick]);
+        clearTimeout(timer);
+        if (Date.now() >= deadline) throw new Error('RUN_TIMEOUT');
+        if (result.kind === 'error') throw result.error;
+        await this.guard(run);
+        if (result.kind === 'result') return result.value;
+        await this.deps.store.renewLease(run.taskId, run.id, this.runtimePolicy.defaultLeaseMs);
+      }
+    } catch (error) {
+      controller.abort(error);
+      console.warn('[ModelFailure]', { taskId: run.taskId, runId: run.id, modelCall: run.modelCalls,
+        errorName: error instanceof Error ? error.name : 'UnknownError',
+        diagnostic: error instanceof Error && 'diagnostic' in error ? error.diagnostic : undefined });
+      throw error;
+    } finally {
       clearTimeout(timer);
-      if (Date.now() >= deadline) throw new Error('RUN_TIMEOUT');
-      if (result.kind === 'error') throw result.error;
-      await this.guard(run);
-      if (result.kind === 'result') return result.value;
-      await this.deps.store.renewLease(run.taskId, run.id, this.runtimePolicy.defaultLeaseMs);
     }
   }
 
   private async modelContext(task: Task, run: Run, checkpoint: Checkpoint, deadline: number): Promise<ModelMessage[]> {
+    if (this.deps.jobBatchStore) return this.batchModelContext(task, run, checkpoint, deadline);
     let state: { summary: string; through: number } = { summary: '', through: 0 };
     try {
       const stored: unknown = JSON.parse(checkpoint.context);
@@ -333,12 +363,14 @@ export class AgentRuntime {
             completedByPath.delete(path);
             const input = exportJobsInputSchema.safeParse(JSON.parse(call.function.arguments));
             if (output.data.format !== 'csv' || output.data.count <= 0 || !input.success
-                || input.data.format !== 'csv' || input.data.jobs.length === 0) return;
-            if (input.data.jobs.some((job) => !job.url || !job.platformJobId.trim()
-                  || job.platformJobId.trim() === job.title.trim()
-                  || !sourceEvidence.get(new URL(job.url).href)?.includes(job.platformJobId)
+                || input.data.format !== 'csv' || !input.data.jobs?.length) return;
+            if (input.data.jobs.some((job) => (job.platformJobId ? (!job.url || job.platformJobId.trim() === job.title.trim()
+                  || !sourceEvidence.get(new URL(job.url).href)?.includes(job.platformJobId))
+                  : !(job.url ? sourceEvidence.get(new URL(job.url).href)?.includes(job.title)
+                    : [...sourceEvidence.values()].some(text => text.includes(job.company) && text.includes(job.title))))
                   || closedJob.test(job.rawSnippet ?? '') || Boolean(job.salary && nonSalary.test(job.salary.trim())))) {
-              const observedUrls = [...new Set([...snapshots.values()].filter((source) => input.data.jobs.some((job) =>
+              const jobs = input.data.jobs;
+              const observedUrls = [...new Set([...snapshots.values()].filter((source) => jobs.some((job) =>
                 source.text.includes(job.title) || source.elements.some((element) => element.label.includes(job.title))))
                 .map((source) => source.url))].slice(-2);
               rejectedExports.set(path, { filePath: output.data.filePath, observedUrls });
@@ -486,7 +518,7 @@ export class AgentRuntime {
       ...(summary ? [{ role: 'user' as const, content: browserHistory ? summary : JSON.stringify({ historicalSummary: summary }) }] : []),
       ...history.slice(through),
       ...(rejectedExports.size ? [{ role: 'user' as const,
-        content: `交付核验未通过：${JSON.stringify([...rejectedExports.values()])}。observedUrls 是此前快照中包含该岗位标题的完整来源 URL，请保留查询参数核对。岗位来源 URL 或 platformJobId 没有此前搜索/页面观察证据、把岗位标题当作编号、原文明确已停止接受申请，或 salary 误填了 Full-time、Hybrid 等雇佣/办公类型时，暂不计入完成数量。必须在原路径重导修正，不要另换文件遗留错误产物。已关闭的岗位换成该公司仍在招聘的实习岗位；使用已观察的真实编号，页面没有编号时直接使用已观察的真实岗位 URL，列表仅提取1条时可用该列表 URL。不要把岗位名称填入 platformJobId，不要拼接或自造编号；薪资未明确时省略 salary。` }] : []),
+        content: `交付核验未通过：${JSON.stringify([...rejectedExports.values()])}。observedUrls 是此前快照中包含该岗位标题的完整来源 URL，请保留查询参数核对。岗位来源 URL 或 platformJobId 没有此前搜索/页面观察证据、把岗位标题当作编号、原文明确已停止接受申请，或 salary 误填了 Full-time、Hybrid 等雇佣/办公类型时，暂不计入完成数量。必须在原路径重导修正，不要另换文件遗留错误产物。已关闭的岗位换成该公司仍在招聘的实习岗位；平台编号只填真实编号，没有则省略；url 单独保留实际岗位链接。不要用岗位标题或列表 URL 冒充编号；薪资未明确时省略 salary。` }] : []),
       ...(limitedPages.length ? [{ role: 'user' as const,
         content: `来源探索上限：${limitedPages.join('、')} 已各累计至少3次页面调用。已有真实岗位优先立即导出，exportJobs 不受此页面探索上限限制；若仍无真实岗位则换公司，不再重复访问这些页面。同一页面更换 pageRef 不重置次数，不同公司在共享招聘平台上的不同 URL 独立处理。` }] : []),
       ...(noProgress ? [{ role: 'user' as const,
@@ -566,8 +598,8 @@ export class AgentRuntime {
                   if (rejectedExports.has(key)) continue;
                   const input = exportJobsInputSchema.safeParse(JSON.parse(call.function.arguments));
                   exports.set(key, { filePath: output.data.filePath, count: output.data.count,
-                    company: input.success ? input.data.jobs[0]?.company : undefined });
-                  if (input.success) for (const job of input.data.jobs) if (job.url) {
+                    company: input.success ? input.data.jobs?.[0]?.company : undefined });
+                  if (input.success) for (const job of input.data.jobs ?? []) if (job.url) {
                     exportedUrls.add(new URL(job.url).href);
                   }
                 }
@@ -635,6 +667,93 @@ export class AgentRuntime {
     return messages;
   }
 
+  private batchModelContext(task: Task, run: Run, checkpoint: Checkpoint, deadline: number): ModelMessage[] {
+    const pages = new Map<string, { snapshot: Extract<ReturnType<typeof getJobPageOutputSchema.parse>, { status: 'SUCCESS' }>; repeats: number }>();
+    const batches = new Map<string, { batchRef: string; count: number; sourceUrl: string; exported: boolean }>();
+    const exports = new Map<string, unknown>();
+    const searches = new Map<string, unknown>();
+    const invalidPages = new Set<string>();
+    const mappings = new Map<string, unknown>();
+    const errors: unknown[] = [];
+    const calls = new Map(checkpoint.messages.flatMap(m => m.tool_calls ?? []).map(c => [c.id, c]));
+    for (const message of checkpoint.messages) {
+      if (message.role !== 'tool' || !message.content) continue;
+      const call = calls.get(message.tool_call_id ?? '');
+      try {
+        const value: unknown = JSON.parse(message.content);
+        if (call?.function.name === 'getJobPage') {
+          const parsed = getJobPageOutputSchema.safeParse(value);
+          if (parsed.success && parsed.data.status === 'SUCCESS') {
+            let snapshot = parsed.data;
+            const previous = pages.get(snapshot.url);
+            if (snapshot.batch && previous && previous.snapshot.snapshotRef === snapshot.snapshotRef) {
+              snapshot = { ...previous.snapshot, batch: snapshot.batch };
+            }
+            const fingerprint = (p: typeof snapshot) => JSON.stringify([p.text, p.elements.map(({ elementRef: _, ...e }) => e)]);
+            const repeats = previous && fingerprint(previous.snapshot) === fingerprint(snapshot) ? previous.repeats + 1 : 0;
+            pages.delete(snapshot.url); pages.set(snapshot.url, { snapshot, repeats });
+            if (snapshot.batch) batches.set(snapshot.batch.batchRef, { batchRef: snapshot.batch.batchRef,
+              count: snapshot.batch.count, sourceUrl: snapshot.url, exported: false });
+            if (snapshot.batch && call) {
+              const input = browserToolSpecs.getJobPage.input.safeParse(JSON.parse(call.function.arguments));
+              if (input.success && input.data.action === 'EXTRACT') mappings.set(snapshot.url, input.data.mapping);
+            }
+          } else {
+            errors.push({ tool: call?.function.name, input: call?.function.arguments, result: value });
+            if (parsed.success && parsed.data.status === 'FAILED' && /PAGE_REF_NOT_FOUND|PAGE_TASK_MISMATCH/.test(parsed.data.error)) {
+              const input = browserToolSpecs.getJobPage.input.safeParse(JSON.parse(call.function.arguments));
+              if (input.success && input.data.action !== 'OPEN') invalidPages.add(input.data.pageRef);
+            }
+          }
+        } else if (call?.function.name === 'exportJobs') {
+          const parsed = exportJobsOutputSchema.safeParse(value);
+          if (parsed.success && parsed.data.status === 'SUCCESS') {
+            const { content: _, ...receipt } = parsed.data;
+            exports.set(resolve(receipt.filePath).toLowerCase(), receipt);
+            for (const ref of receipt.batchRefs ?? []) { const batch = batches.get(ref); if (batch) batch.exported = true; }
+          } else errors.push({ tool: call?.function.name, input: call?.function.arguments, result: value });
+        } else if (call?.function.name === 'webSearch') {
+          const parsed = webSearchOutputSchema.safeParse(value);
+          if (parsed.success && parsed.data.status === 'SUCCESS') searches.set(parsed.data.query, parsed.data.results);
+          else errors.push({ tool: call?.function.name, input: call?.function.arguments, result: value });
+        }
+      } catch { errors.push({ error: '工具回执不是 JSON', callId: message.tool_call_id }); }
+    }
+    const currentPages = [...pages.values()].slice(-2).map(({ snapshot, repeats }) => {
+      if (invalidPages.has(snapshot.pageRef)) return { url: snapshot.url, title: snapshot.title,
+        mapping: mappings.get(snapshot.url), requiresOpen: true,
+        filters: snapshot.elements.filter(e => e.checked || e.group === 'filter' && e.value).map(({ label, value, checked }) => ({ label, value, checked })),
+        note: '浏览器引用已经失效。重新 OPEN 真实 URL 并恢复筛选，不能重试旧引用。已保存批次仍可导出。' };
+      // 岗位正文已经单独落盘。这里只保留映射、筛选及翻页所需的实时观察证据。
+      const jobItems = snapshot.elements.filter(e => e.group === 'job_item');
+      const controls = snapshot.elements.filter(e => e.group !== 'job_item' && e.group !== 'navigation')
+        .sort((a, b) => Number(b.group === 'filter' || /下一|下页|next|更多|more/i.test(b.label))
+          - Number(a.group === 'filter' || /下一|下页|next|更多|more/i.test(a.label))).slice(0, 24);
+      return { ...snapshot, text: snapshot.text.slice(0, 6000),
+        mapping: mappings.get(snapshot.url),
+        batch: snapshot.batch ? { ...snapshot.batch, preview: [] } : undefined,
+        elements: [...controls, ...jobItems.slice(0, 3)], truncated: true,
+        repeatedState: repeats, note: '预览不是岗位全集。用 EXTRACT 批量处理全部匹配行；批次不受预览裁剪影响。连续重复状态达到3次时换策略；成功翻页不计入失败上限。' };
+    });
+    return [
+      { role: 'system', content: this.systemPrompt },
+      { role: 'user', content: JSON.stringify({ task: { reason: task.reason, payload: task.payload },
+        remainingBudget: { modelCalls: this.runtimePolicy.maxModelCalls - run.modelCalls,
+          toolCalls: this.runtimePolicy.maxToolCalls - run.toolCalls, timeMs: Math.max(0, deadline - Date.now()) },
+        batchProgress: [...batches.values()], exportedFiles: [...exports.values()], currentPages,
+        searchQueries: [...searches.keys()],
+        knownSources: [...new Map([...searches.values()].flatMap(results => Array.isArray(results) ? results : [])
+          .filter(result => !pages.has(result.url)).map(result => [result.url, { title: result.title, url: result.url,
+            snippet: String(result.snippet ?? '').slice(0, 160) }])).values()].slice(0, 24),
+        recentSearches: [...searches.entries()].slice(-3).map(([query, results]) => ({ query,
+          results: Array.isArray(results) ? results.slice(0, 8).map(result => ({
+            title: result.title, url: result.url, snippet: String(result.snippet ?? '').slice(0, 240),
+          })) : [] })), recentErrors: errors.slice(-3),
+        pending: checkpoint.pendingCalls,
+      }) },
+    ];
+  }
+
   async resume(taskId: string): Promise<ResumeOutput> {
     resumeInputSchema.parse({ taskId });
     let task = taskSchema.parse(await this.deps.store.getTask(taskId));
@@ -654,7 +773,7 @@ export class AgentRuntime {
       }
       return resumeOutputSchema.parse({ task, run });
     }
-    if (task.status === 'QUEUED') {
+    if (task.status === 'QUEUED' || task.status === 'RUNNING' && task.leaseUntil && Date.parse(task.leaseUntil) <= Date.now()) {
       ({ task, run } = await this.claim(taskId));
     }
     if (!run) throw new Error('RUN_NOT_FOUND');
@@ -726,17 +845,18 @@ export class SearchAgent extends AgentRuntime {
 
 检索和访问：
 1. 先严格识别用户对公司主体、岗位地域和职位类型的限制。限定中国大陆科技公司时，只选择中国大陆本土企业；海外公司在大陆的办公室、中文官网或中国岗位不能证明其属于大陆公司。公司归属不明确时先搜索官网介绍核实，仍无法确认则换公司。其他地域要求也按用户所指的公司或岗位分别处理，不能混淆。用户给定网址时先 OPEN；没有网址时先 webSearch 发现官方招聘来源。用户没有指定年份时，搜索词不要添加年份，避免模型记忆中的旧年份将检索导向过期岗位。不猜测路由、详情链接或岗位编号。
-2. 多公司任务未给名单时，必须按“具体实习岗位 → 发布该岗位的科技公司”发现候选，不先列大厂名单再寻找入口。检索语言和行业范围服从用户条件：限定中国大陆公司时，以中文具体实习岗位检索，轮换软件、算法、硬件、芯片、企业服务等科技领域，避开外企中国岗位；未限制地域时才并行中英文检索。只选择搜索结果已给出具体实习职位名称及官方岗位链接的公司；不要 OPEN 公司主页、实习项目介绍、学生发展计划等没有具体职位的入口，再从菜单逐层探索。没有可用岗位链接就选另一家公司或换细分领域检索。科技公司指主营科技产品或技术服务的公司，非科技企业的软件岗位不能充数。knownSources 有未交付公司的具体职位链接时优先 OPEN，不重复搜索；检索时排除已交付或受阻的公司，避免反复落在同一批熟悉公司上。每家公司最多2次搜索，同一页面来源最多3次操作；仍无真实岗位就换公司。来源按完整 URL 区分，共享平台不同公司的页面独立处理。searchQueries 记录已用查询；observedJobs 保留已观察岗位及真实筛选状态，核实后直接导出。exhaustedSources、重复失败及需要验证的来源不重试。给定公司名单、单公司或明确要求全量的任务仍按指定范围从官网探索，不套用自由选择公司时的入口限制。
-3. 每批最多访问2家公司，优先处理已打开页面，拿到真实岗位立即导出，再处理下一批。页面闲置60秒会释放；失效后需要交互时重新 OPEN 真实 URL，不能继续使用旧 pageRef。
+2. 通过搜索发现真实实习岗位及官方招聘列表，按用户限定的公司主体、地域和科技行业选择来源。优先处理已打开页面和未完成来源；已经导出一页不代表公司采集完成。每家公司最多2次无结果搜索；同一来源连续3次无进展或重复失败时换策略，有新增岗位的翻页不受次数限制。不要反复搜索同一查询、猜测链接或重试验证码。
+3. 每批最多访问2家公司，每轮最多2次 webSearch。knownSources 有可用链接就先访问，不堆积搜索结果。优先处理已打开页面，拿到真实岗位立即导出，再处理下一批。任务内页面不因模型等待而闲置释放；确已失效时重新 OPEN 真实 URL，不能继续使用旧 pageRef。
 4. CLICK、FILL、SET_CHECKED 使用该页面最新快照的 pageRef 和 elementRef。操作后直接分析返回快照，不无故 OBSERVE。存在实际 href 时可 OPEN；进入详情优先点击岗位标题。未变化的页面、已生效的筛选不要重复操作。truncated 只表示快照不完整，不能当作已查完。
 
 岗位真实性：
-- 标题必须是真实职位名称。列表存在具体职位链接时采用其 label 和 href；部门、招聘项目和分类标签即使含 Intern 也不是岗位标题。没有详情链接时，可以从真实岗位列表抽取1条职位，用已观察的列表 URL 作来源和标识，不为找编号反复访问详情。
-- platformJobId 使用真实编号或真实岗位 URL，岗位名称不能作为编号。没有编号时直接填已观察的真实 URL，不拼接或自造编号。保留公司、来源 URL 和可核验原文 rawSnippet。所在地、薪资等字段仅按页面明确内容填写；远程办公方式不能当城市，部门、招聘类别、日期以及 Full-time、Part-time、Hybrid 等雇佣/办公类型不能当薪资。缺失字段省略，不编造。
+- 标题必须是真实职位名称。列表存在具体职位链接时采用其 label 和 href；部门、招聘项目和分类标签不是岗位。岗位编号读取真实字段或具体岗位链接；不能给整页不同岗位共用列表 URL 作为编号。
+- platformJobId 仅保留真实平台编号，没有编号就省略；岗位 URL 单独保存在 url。工具按编号、URL、公司与标题自动去重，不要求模型编造编号。保留公司、来源 URL 和可核验原文 rawSnippet。所在地、薪资等字段仅按页面明确内容填写；远程办公方式不能当城市，部门、招聘类别、日期以及 Full-time、Part-time、Hybrid 等雇佣/办公类型不能当薪资。缺失字段省略，不编造。
 - 不把导航、分类、空列表、失效招聘链接当岗位。页面或搜索原文明示“已停止接受申请 / no longer accepting applications”的关闭岗位不能交付，改找仍在招聘的实习岗位；不把不同公司的岗位合并进一份 CSV，按真实标识或详情 URL 去重。
 
 交付：
-- 单公司或明确要求全量时，尽可能查完筛选和分页，保留原有搜索范围。多公司且未要求全量时，每家公司先交付1条已核实的实习岗位；列表已有真实标题、公司和原文即可导出，不必另开详情。
+- 一页已观察到多少条符合条件的岗位就采集多少条，不能只挑一条。先应用真实实习筛选，根据页面提供的 selector 和字段证据指定 mapping，以 EXTRACT 提取岗位并取得 batchRef；若页面存在下一页翻页器（如 Element UI 的 .btn-next、AntD 的 .ant-pagination-next 等），在 EXTRACT 时务必传入 nextPageSelector 驱动底层自动连续跨页提取全量岗位；不得用脚本或猜测编号。整页预览只是映射样本，不是提取上限。
+- 提取后立即用 batchRefs 导出，不复述完整 jobs。工具累计同任务同公司全部批次并去重。预算足够继续分页；不足时保留已采集页并如实标记 PARTIAL。只有确实遍历结束才以 collectionStatus=COMPLETE 导出；不能因已有文件就宣称全量。任务预算耗尽后通过 checkpoint 续跑，不增加单轮预算。
 - 按任务给定的 outputPath 或目录、文件名调用 exportJobs，format=csv。多公司分别导出到指定目录的 <公司名>.csv，成功后继续下一家；不同公司不能覆盖同一路径，同一公司的不同语言名、简称或业务线不重复计算。
 - 只有 SUCCESS、csv、count>0、filePath 才是交付证据。targetCompanyCount 要求对应数量的不同公司和独立文件，自己的计数或完成声明不算证据。导出失败修正参数，不把失败或空文件算完成。
 
@@ -748,16 +868,102 @@ export class SearchAgent extends AgentRuntime {
       tools.registryTool({ name: 'webSearch', ...browserToolSpecs.webSearch,
         execute: async (input) => webSearch(browserToolSpecs.webSearch.input.parse(input)) });
       tools.registryTool({ name: 'getJobPage', ...browserToolSpecs.getJobPage,
-        execute: async (input) => getJobPage(browserToolSpecs.getJobPage.input.parse(input)) });
+        execute: async (input, task) => getJobPage(browserToolSpecs.getJobPage.input.parse(input),
+          deps.jobBatchStore ? { taskId: task.id, store: deps.jobBatchStore,
+            owner: task.lastRunId ? { runId: task.lastRunId, generation: task.generation } : undefined } : undefined) });
       tools.registryTool({ name: 'exportJobs', ...browserToolSpecs.exportJobs,
-        execute: async (input) => exportJobs(browserToolSpecs.exportJobs.input.parse(input)) });
+        execute: async (input, task) => exportJobs(browserToolSpecs.exportJobs.input.parse(input),
+          deps.jobBatchStore ? { taskId: task.id, store: deps.jobBatchStore,
+            owner: task.lastRunId ? { runId: task.lastRunId, generation: task.generation } : undefined } : undefined) });
     }
     const dependencies = { ...deps, tools };
     super(dependencies);
     this.searchDeps = dependencies;
   }
 
+  override async run(runId: string): Promise<RunOutput> {
+    const run = runSchema.parse(await this.searchDeps.store.getRun(runId));
+    const task = taskSchema.parse(await this.searchDeps.store.getTask(run.taskId));
+    try {
+      return await super.run(runId);
+    } finally {
+      const latest = await this.searchDeps.store.getTask(task.id);
+      if (latest && ['SUCCEEDED', 'FAILED', 'CANCELLED'].includes(latest.status)) await releaseTaskPages(task.id);
+    }
+  }
+
+  protected override async prepareTools(task: Task, checkpoint: Checkpoint): Promise<boolean> {
+    const store = this.searchDeps.jobBatchStore;
+    if (!store || checkpoint.pendingCalls.length) return false;
+    const outputDir = typeof task.payload.outputDir === 'string' ? task.payload.outputDir : undefined;
+    const outputPath = typeof task.payload.outputPath === 'string' ? task.payload.outputPath : undefined;
+    if (!outputDir && !outputPath) return false;
+    const attempted = new Set<string>();
+    for (const message of checkpoint.messages) for (const call of message.tool_calls ?? []) {
+      if (call.function.name !== 'exportJobs') continue;
+      try {
+        const input = exportJobsInputSchema.safeParse(JSON.parse(call.function.arguments));
+        if (input.success) for (const ref of input.data.batchRefs ?? []) attempted.add(ref);
+      } catch { /* 失败调用交由下一轮模型修正。 */ }
+    }
+    for (const message of checkpoint.messages) {
+      if (message.role !== 'tool' || !message.content) continue;
+      let result: ReturnType<typeof getJobPageOutputSchema.safeParse>;
+      try { result = getJobPageOutputSchema.safeParse(JSON.parse(message.content)); } catch { continue; }
+      if (!result.success || result.data.status !== 'SUCCESS' || !result.data.batch?.count) continue;
+      const ref = result.data.batch.batchRef;
+      if (attempted.has(ref)) continue;
+      const batch = await store.getJobBatch(task.id, ref);
+      if (!batch || batch.jobs.length === 0) continue;
+      // 只有用户指定目标路径才自动收尾；非法文件名留给模型修正，不猜另一个目录。
+      if (!outputPath && /[<>:"/\\|?*\x00-\x1f]|[. ]$/.test(batch.company)) continue;
+      const call = { id: `export-batch-${ref}`, name: 'exportJobs', input: {
+        batchRefs: [ref], format: 'csv', collectionStatus: 'PARTIAL',
+        ...(outputPath ? { outputPath } : { exportDir: outputDir, fileName: `${batch.company}.csv` }),
+      } };
+      checkpoint.messages.push({ role: 'assistant', content: '保存已提取整页岗位。', tool_calls: [{
+        id: call.id, type: 'function', function: { name: call.name, arguments: JSON.stringify(call.input) },
+      }] });
+      checkpoint.pendingCalls.push(call);
+      return true;
+    }
+    return false;
+  }
+
+  private async areBatchesComplete(task: Task, checkpoint: Checkpoint): Promise<boolean> {
+    const store = this.searchDeps.jobBatchStore!;
+    const delivered = new Map<string, string>();
+    for (const message of checkpoint.messages) for (const call of message.tool_calls ?? []) {
+      if (call.function.name !== 'exportJobs') continue;
+      const execution = await this.searchDeps.store.getToolExecution(task.id, call.id);
+      if (!execution || execution.taskId !== task.id || execution.name !== 'exportJobs') continue;
+      const output = exportJobsOutputSchema.safeParse(execution.result);
+      if (!output.success || output.data.status !== 'SUCCESS') continue;
+      const receipt = output.data;
+      const path = resolve(receipt.filePath).toLowerCase();
+      delivered.delete(path);
+      if (receipt.format !== 'csv' || receipt.count <= 0 || receipt.collectionStatus !== 'COMPLETE'
+          || !receipt.company || !receipt.batchRefs?.length) continue;
+      let input: ReturnType<typeof exportJobsInputSchema.safeParse>;
+      try { input = exportJobsInputSchema.safeParse(JSON.parse(call.function.arguments)); } catch { continue; }
+      if (!input.success || input.data.collectionStatus !== 'COMPLETE' || !input.data.batchRefs?.length
+          || input.data.batchRefs.some(ref => !receipt.batchRefs!.includes(ref))) continue;
+      const batches = await Promise.all(receipt.batchRefs.map(ref => store.getJobBatch(task.id, ref)));
+      if (batches.some(b => !b || b.taskId !== task.id || b.company.trim().toLowerCase() !== receipt.company!.trim().toLowerCase())) continue;
+      const all = await store.getJobBatches(task.id, receipt.company);
+      if (all.some(b => !receipt.batchRefs!.includes(b.id))) continue;
+      const keys = new Set(batches.flatMap(b => b!.jobs.map(job =>
+        getJobIdentity(job, b!.sourceUrl))));
+      if (keys.size !== receipt.count) continue;
+      delivered.set(path, receipt.company.trim().toLowerCase());
+    }
+    const target = typeof task.payload.targetCompanyCount === 'number' && Number.isInteger(task.payload.targetCompanyCount)
+      && task.payload.targetCompanyCount > 0 ? task.payload.targetCompanyCount : 1;
+    return new Set(delivered.values()).size >= target;
+  }
+
   protected override async isTaskComplete(task: Task, checkpoint: Checkpoint): Promise<boolean> {
+    if (this.searchDeps.jobBatchStore) return this.areBatchesComplete(task, checkpoint);
     const target = task.payload.targetCompanyCount;
     const multiple = typeof target === 'number' && Number.isInteger(target) && target > 0;
     const callsById = new Map(checkpoint.messages.flatMap((message) => message.tool_calls ?? [])
@@ -808,12 +1014,13 @@ export class SearchAgent extends AgentRuntime {
         let input: ReturnType<typeof exportJobsInputSchema.safeParse>;
         try { input = exportJobsInputSchema.safeParse(JSON.parse(call.function.arguments)); }
         catch { continue; }
-        if (!input.success || input.data.format !== 'csv' || input.data.jobs.length === 0) continue;
+        if (!input.success || input.data.format !== 'csv' || !input.data.jobs?.length) continue;
         const companies = new Set(input.data.jobs.map((job) => job.company.trim().toLowerCase()));
         if (companies.size !== 1 || companies.has('')) continue;
-        if (input.data.jobs.some((job) => !job.url || !job.platformJobId.trim()
-            || job.platformJobId.trim() === job.title.trim()
-            || !sourceEvidence.get(new URL(job.url).href)?.includes(job.platformJobId)
+        if (input.data.jobs.some((job) => (job.platformJobId ? (!job.url || job.platformJobId.trim() === job.title.trim()
+            || !sourceEvidence.get(new URL(job.url).href)?.includes(job.platformJobId))
+            : !(job.url ? sourceEvidence.get(new URL(job.url).href)?.includes(job.title)
+              : [...sourceEvidence.values()].some(text => text.includes(job.company) && text.includes(job.title))))
             || closedJob.test(job.rawSnippet ?? '') || Boolean(job.salary && nonSalary.test(job.salary.trim())))) {
           rejected.add(path);
           continue;

@@ -7,8 +7,11 @@ import {
 import {
   exportJobsInputSchema,
   exportJobsOutputSchema,
+  rawDiscoveredJobSchema,
+  jobExtractionSchema,
   webSearchInputSchema,
   webSearchOutputSchema,
+  webSearchResultItemSchema,
 } from '../src/infrastructure/browser.js';
 
 describe('browserToolSpecs: getJobPage 工具契约与入参出参校验测试集', () => {
@@ -88,6 +91,24 @@ describe('browserToolSpecs: getJobPage 工具契约与入参出参校验测试�
       }).success,
       'checked 必须为布尔类型'
     ).toBe(false);
+
+    // 6. EXTRACT 动作：支持 mapping、nextPageSelector 与 maxPages 默认解析
+    const extractParsed = tool.input.parse({
+      action: 'EXTRACT',
+      pageRef: 'page-123',
+      snapshotRef: 'snap-456',
+      mapping: {
+        rowSelector: '.job-item',
+        company: '小米',
+        fields: { title: { selector: '.title' } },
+      },
+      nextPageSelector: '.btn-next',
+    });
+    expect(extractParsed.action).toBe('EXTRACT');
+    if (extractParsed.action === 'EXTRACT') {
+      expect(extractParsed.nextPageSelector).toBe('.btn-next');
+      expect(extractParsed.maxPages).toBe(20);
+    }
   });
 
   it('TC-TOOL-03: 严格校验出参快照结构与异常分支', () => {
@@ -163,6 +184,11 @@ describe('browserToolSpecs: getJobPage 工具契约与入参出参校验测试�
 });
 
 describe('exportJobs: 岗位数据导出契约与入参出参校验测试集', () => {
+  it('accepts evidenced jobs and extraction mappings without inventing platform IDs', () => {
+    expect(rawDiscoveredJobSchema.parse({ title: 'Engineer', company: 'ACME' })).not.toHaveProperty('platformJobId');
+    expect(jobExtractionSchema.safeParse({ rowSelector: 'article', company: 'ACME', fields: { title: { selector: 'h2' } } }).success).toBe(true);
+    expect(rawDiscoveredJobSchema.safeParse({ title: ' ', company: 'ACME' }).success).toBe(false);
+  });
   it('TC-EXP-CONTRACT-01: exportJobsInputSchema 严格设防并提供默认值', () => {
     // 默认 format 为 csv
     const parsed = exportJobsInputSchema.parse({
@@ -374,5 +400,54 @@ describe('webSearch: 网页搜索引擎检索契约与入参出参校验测试�
         error: { code: 'SEARCH_RATE_LIMITED', message: '频控限制' },
       }).success
     ).toBe(true);
+  });
+
+  it('TC-SEARCH-CONTRACT-04: webSearchInputSchema 领域参数设防与默认值解析', () => {
+    // 默认值设防：excludeAggregators 为 false，portalType 为 general
+    const defaultParsed = webSearchInputSchema.parse({ query: '小米 实习' });
+    expect(defaultParsed.excludeAggregators).toBe(false);
+    expect(defaultParsed.portalType).toBe('general');
+    expect(defaultParsed.siteDomains).toBeUndefined();
+
+    // 显式指定领域参数
+    const domainParsed = webSearchInputSchema.parse({
+      query: '小米 实习',
+      siteDomains: ['mi.com', 'xiaomi.com', 'mioffice.cn'],
+      excludeAggregators: true,
+      portalType: 'internship',
+    });
+    expect(domainParsed.siteDomains).toEqual(['mi.com', 'xiaomi.com', 'mioffice.cn']);
+    expect(domainParsed.excludeAggregators).toBe(true);
+    expect(domainParsed.portalType).toBe('internship');
+
+    // 域名数量限制防御（上限 20 个）
+    const overlongDomains = Array.from({ length: 21 }, (_, i) => `site${i}.com`);
+    expect(webSearchInputSchema.safeParse({ query: '测试', siteDomains: overlongDomains }).success).toBe(false);
+
+    // 非法 portalType 拦截
+    expect(webSearchInputSchema.safeParse({ query: '测试', portalType: 'illegal' as any }).success).toBe(false);
+  });
+
+  it('TC-SEARCH-CONTRACT-05: webSearchResultItemSchema 领域元数据属性向前兼容', () => {
+    // 基础结果向前兼容
+    const baseItem = {
+      title: '小米招聘官网',
+      url: 'https://hr.xiaomi.com',
+    };
+    const parsedBase = webSearchResultItemSchema.parse(baseItem);
+    expect(parsedBase.domainMatch).toBeUndefined();
+    expect(parsedBase.isJobHub).toBeUndefined();
+
+    // 携带领域元数据
+    const domainItem = {
+      title: '小米实习生招聘 - 飞书',
+      url: 'https://xiaomi.jobs.f.mioffice.cn/internship/',
+      snippet: '566 个在招岗位',
+      domainMatch: true,
+      isJobHub: true,
+    };
+    const parsedDomain = webSearchResultItemSchema.parse(domainItem);
+    expect(parsedDomain.domainMatch).toBe(true);
+    expect(parsedDomain.isJobHub).toBe(true);
   });
 });

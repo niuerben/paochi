@@ -244,21 +244,21 @@ export const materialToolSpecs = {
 export const browserToolSpecs = {
   getJobPage: {
     description:
-      '操控浏览器页面并获取精简语义快照。支持打开网址(OPEN)、原地查看(OBSERVE)、点击元素(CLICK)、输入文本(FILL)和勾选筛选(SET_CHECKED)。返回可点击元素列表与页面正文摘要。',
+      '操控浏览器页面并获取精简语义快照。支持 OPEN、OBSERVE、CLICK、FILL、SET_CHECKED；EXTRACT 使用最新 snapshotRef 和根据页面 selector 证据确定的 rowSelector、字段映射，批量读取符合条件的岗位并保存，返回 batchRef。若页面存在下一页翻页器（如 Element UI 的 .btn-next、AntD 的 .ant-pagination-next 等），在 EXTRACT 时务必提供 nextPageSelector（并可指定 maxPages），底层将自动连续快速跨页提取全量岗位。页面未提供编号时省略 platformJobId 映射；不得传脚本或猜测编号、链接。先设置真实筛选，再提取。',
     input: getJobPageInputSchema,
     output: getJobPageOutputSchema,
     write: true,
   },
   exportJobs: {
     description:
-      '将实际观察到的岗位导出为 CSV 或 JSON 文件，返回文件路径及实际写入条数。未观察到的可选字段应省略；salary 仅记录明确薪资，招聘类别和招聘人数写入 rawSnippet，不得当作薪资。',
+      '将实际观察的岗位导出为 CSV 或 JSON。优先提供 batchRefs 引用已保存批次，工具累计同任务同公司全部批次并去重，返回路径、累计条数和新增条数，不需重复传岗位正文。每页提取后立即导出；仅确认分页遍历结束时 collectionStatus=COMPLETE，否则 PARTIAL。也接受直接 jobs 数组，二者不可混用。未观察到的可选字段省略；salary 仅记录明确薪资。',
     input: exportJobsInputSchema,
     output: exportJobsOutputSchema,
     write: true,
   },
   webSearch: {
     description:
-      '使用搜索引擎检索互联网公开网页与信息。输入关键词查询，返回匹配的网页标题、链接和正文摘要列表。',
+      '使用搜索引擎检索互联网公开网页与招聘信息。支持输入关键词查询、目标域名白名单（siteDomains）、中介过滤（excludeAggregators）与招聘大厅偏好（portalType），返回结构化标题、链接、摘要及领域元数据。',
     input: webSearchInputSchema,
     output: webSearchOutputSchema,
     write: false,

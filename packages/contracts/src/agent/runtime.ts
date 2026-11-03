@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { base, date, id, subject } from '../foundations/common.js';
-import type { RuntimeStorePort } from '../infrastructure/store.js';
+import type { RuntimeStorePort, JobBatchStorePort } from '../infrastructure/store.js';
 import type { ModelPort } from '../infrastructure/model.js';
 import type { ToolRegistryPort } from './tools.js';
 export type { RuntimeStorePort } from '../infrastructure/store.js';
@@ -165,6 +165,7 @@ export type RuntimePolicy = typeof runtimePolicy;
 
 export interface AgentRuntimeDependencies {
   store: RuntimeStorePort;
+  jobBatchStore?: JobBatchStorePort;
   model: Pick<ModelPort, 'callModel'> | ModelPort;
   tools?: ToolRegistryPort;
   runtimePolicy?: Partial<RuntimePolicy>;
