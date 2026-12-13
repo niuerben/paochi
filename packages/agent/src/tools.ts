@@ -1,9 +1,21 @@
 import { z } from 'zod';
 export { webSearch, getJobPage, exportJobs, getJobIdentity, releaseTaskPages } from '../../infrastructure/src/browser.js';
 import {
-  registryToolInputSchema, toolFailureSchema,
-  type RegistryToolInput, type ToolRegistryPort, type Task,
+  registryToolInputSchema, toolFailureSchema, toolSpecs, jobQuerySchema,
+  type RegistryToolInput, type ToolRegistryPort, type Task, type JobStorePort,
 } from '@paochi/contracts';
+
+export async function getJobs(input: unknown, store: JobStorePort): Promise<z.infer<typeof toolSpecs.get_jobs.output>> {
+  const query = toolSpecs.get_jobs.input.parse(input);
+  const found = query.id ? await store.getJobById(query.id) : undefined;
+  const jobs = query.id ? found ? [found] : [] : await store.recallJobs(jobQuerySchema.parse(query));
+  return toolSpecs.get_jobs.output.parse({ total: jobs.length, jobs: jobs.map(job => ({
+    id: job.id, company: job.company, title: job.title, detailUrl: job.detailUrl ?? '',
+    applyUrl: job.applyUrl, locations: job.locations,
+    salary: job.salary?.status === 'known' ? job.salary.value : undefined,
+    status: job.status, snippet: job.text.slice(0, 500), text: query.id ? job.text : undefined,
+  })) });
+}
 
 export class ToolRegistry implements ToolRegistryPort {
   private readonly tools = new Map<string, RegistryToolInput>();
@@ -34,7 +46,7 @@ export class ToolRegistry implements ToolRegistryPort {
         ? input as { action: string; timeoutMs?: number } : undefined;
       const timeoutMs = pageInput
         ? pageInput.action === 'OPEN' ? (pageInput.timeoutMs ?? 30_000) + 5_000 : 35_000
-        : call.name === 'webSearch' ? 16_000 : call.name === 'read_public_source' ? 15_000 : 5_000;
+        : call.name === 'webSearch' ? 16_000 : 5_000;
       const output = await Promise.race([
         tool.execute(input, task),
         new Promise<never>((_, reject) => {

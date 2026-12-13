@@ -1,0 +1,2383 @@
+[
+  {
+    "id": "73fc8001-04b5-4f0d-89d2-000000000001",
+    "name": "腾讯",
+    "aliases": [
+      "腾讯科技",
+      "鹅厂",
+      "Tencent",
+      "tencent"
+    ],
+    "campusUrl": "https://join.qq.com/",
+    "socialUrl": "https://careers.tencent.com",
+    "status": "VERIFIED",
+    "internshipUrl": "https://join.qq.com/"
+  },
+  {
+    "id": "73fc8001-04b5-4f0d-89d2-000000000002",
+    "name": "字节跳动",
+    "aliases": [
+      "字节",
+      "ByteDance",
+      "bytedance",
+      "今日头条",
+      "抖音"
+    ],
+    "campusUrl": "https://jobs.bytedance.com/campus",
+    "status": "VERIFIED",
+    "internshipUrl": "https://jobs.bytedance.com/campus/position/7678587370842786053/detail",
+    "atsUrl": "https://jobs.bytedance.com/campus",
+    "socialUrl": "https://jobs.bytedance.com"
+  },
+  {
+    "id": "73fc8001-04b5-4f0d-89d2-000000000003",
+    "name": "阿里巴巴",
+    "aliases": [
+      "阿里",
+      "淘宝",
+      "天猫",
+      "淘天",
+      "Alibaba",
+      "alibaba"
+    ],
+    "campusUrl": "https://campus-talent.alibaba.com",
+    "status": "VERIFIED",
+    "internshipUrl": "https://campus-talent.alibaba.com/campus/position/199903260012",
+    "socialUrl": "https://talent.alibaba.com"
+  },
+  {
+    "id": "73fc8001-04b5-4f0d-89d2-000000000004",
+    "name": "百度",
+    "aliases": [
+      "Baidu",
+      "baidu",
+      "百度网讯"
+    ],
+    "campusUrl": "https://talent.baidu.com",
+    "socialUrl": "https://talent.baidu.com",
+    "status": "VERIFIED",
+    "internshipUrl": "https://talent.baidu.com/jobs/detail/INTERN/52415af4-405a-4f07-8392-d4b63e76df8c"
+  },
+  {
+    "id": "73fc8001-04b5-4f0d-89d2-000000000005",
+    "name": "美团",
+    "aliases": [
+      "Meituan",
+      "meituan",
+      "大众点评"
+    ],
+    "campusUrl": "https://zhaopin.meituan.com/web/campus",
+    "status": "VERIFIED",
+    "internshipUrl": "https://zhaopin.meituan.com/web/position/detail?highlightType=campus&jobUnionId=4748418063",
+    "socialUrl": "https://zhaopin.meituan.com"
+  },
+  {
+    "id": "73fc8001-04b5-4f0d-89d2-000000000006",
+    "name": "京东",
+    "aliases": [
+      "JD",
+      "jd",
+      "京东集团"
+    ],
+    "campusUrl": "https://campus.jd.com",
+    "status": "VERIFIED",
+    "internshipUrl": "https://campus.jd.com/#/jobs?selProjects=45",
+    "socialUrl": "https://zhaopin.jd.com"
+  },
+  {
+    "id": "73fc8001-04b5-4f0d-89d2-000000000007",
+    "name": "快手",
+    "aliases": [
+      "Kuaishou",
+      "kuaishou",
+      "快手科技"
+    ],
+    "campusUrl": "https://campus.kuaishou.cn",
+    "socialUrl": "https://zhaopin.kuaishou.cn",
+    "status": "VERIFIED",
+    "internshipUrl": "https://zhaopin.kuaishou.cn/recruit/e/#/official/trainee/job-info/32888"
+  },
+  {
+    "id": "73fc8001-04b5-4f0d-89d2-000000000008",
+    "name": "网易",
+    "aliases": [
+      "NetEase",
+      "netease"
+    ],
+    "campusUrl": "https://hr.163.com/job-detail.html?id=78063",
+    "socialUrl": "https://hr.163.com/job-detail.html?id=78063",
+    "status": "VERIFIED",
+    "internshipUrl": "https://hr.163.com/job-detail.html?id=78063"
+  },
+  {
+    "id": "73fc8001-04b5-4f0d-89d2-000000000009",
+    "name": "小红书",
+    "aliases": [
+      "RED",
+      "red",
+      "行吟信息"
+    ],
+    "campusUrl": "https://job.xiaohongshu.com/campus",
+    "status": "VERIFIED",
+    "internshipUrl": "https://job.xiaohongshu.com/campus/position/21231",
+    "socialUrl": "https://job.xiaohongshu.com"
+  },
+  {
+    "id": "73fc8001-04b5-4f0d-89d2-000000000010",
+    "name": "哔哩哔哩",
+    "aliases": [
+      "bilibili",
+      "B站",
+      "Bilibili",
+      "b站",
+      "幻电科技"
+    ],
+    "campusUrl": "https://jobs.bilibili.com/campus",
+    "status": "VERIFIED",
+    "internshipUrl": "https://jobs.bilibili.com/campus/positions/30233?type=0",
+    "socialUrl": "https://jobs.bilibili.com"
+  },
+  {
+    "id": "73fc8001-04b5-4f0d-89d2-000000000011",
+    "name": "拼多多",
+    "aliases": [
+      "PDD",
+      "Pinduoduo",
+      "pinduoduo"
+    ],
+    "campusUrl": "https://careers.pddglobalhr.com/campus/intern",
+    "status": "VERIFIED",
+    "internshipUrl": "https://careers.pddglobalhr.com/campus/intern"
+  },
+  {
+    "id": "73fc8001-04b5-4f0d-89d2-000000000012",
+    "name": "携程",
+    "aliases": [
+      "Ctrip",
+      "ctrip",
+      "携程旅行"
+    ],
+    "campusUrl": "https://careers.ctrip.com/",
+    "socialUrl": "https://careers.ctrip.com/",
+    "status": "VERIFIED",
+    "internshipUrl": "https://careers.ctrip.com/"
+  },
+  {
+    "id": "73fc8001-04b5-4f0d-89d2-000000000013",
+    "name": "滴滴",
+    "aliases": [
+      "DiDi",
+      "didi",
+      "滴滴出行",
+      "小桔科技"
+    ],
+    "campusUrl": "https://talent.didiglobal.com/home/",
+    "socialUrl": "https://talent.didiglobal.com/home/",
+    "status": "VERIFIED",
+    "internshipUrl": "https://talent.didiglobal.com/home/"
+  },
+  {
+    "id": "73fc8001-04b5-4f0d-89d2-000000000014",
+    "name": "新浪",
+    "aliases": [
+      "微博",
+      "新浪微博",
+      "Sina",
+      "sina",
+      "weibo",
+      "新浪／微博"
+    ],
+    "campusUrl": "https://app.mokahr.com/campus-recruitment/sina/43536",
+    "status": "VERIFIED",
+    "atsUrl": "https://app.mokahr.com/campus-recruitment/sina/43536",
+    "internshipUrl": "https://app.mokahr.com/campus-recruitment/sina/43536"
+  },
+  {
+    "id": "73fc8001-04b5-4f0d-89d2-000000000015",
+    "name": "知乎",
+    "aliases": [
+      "Zhihu",
+      "zhihu"
+    ],
+    "campusUrl": "https://app.mokahr.com/campus-recruitment/zhihu/68321",
+    "status": "VERIFIED",
+    "atsUrl": "https://app.mokahr.com/campus-recruitment/zhihu/68321",
+    "internshipUrl": "https://app.mokahr.com/campus-recruitment/zhihu/68321"
+  },
+  {
+    "id": "73fc8001-04b5-4f0d-89d2-000000000016",
+    "name": "爱奇艺",
+    "aliases": [
+      "iQIYI",
+      "iqiyi"
+    ],
+    "campusUrl": "https://careers.iqiyi.com/intern",
+    "socialUrl": "https://careers.iqiyi.com/intern",
+    "status": "VERIFIED",
+    "internshipUrl": "https://careers.iqiyi.com/intern"
+  },
+  {
+    "id": "73fc8001-04b5-4f0d-89d2-000000000017",
+    "name": "美图",
+    "aliases": [
+      "Meitu",
+      "美图秀秀"
+    ],
+    "campusUrl": "https://hr.meitu.com/en/jobCampus/5996c55a-6237-4732-bee0-89b8ce53bbad",
+    "socialUrl": "https://hr.meitu.com/en/jobCampus/5996c55a-6237-4732-bee0-89b8ce53bbad",
+    "status": "VERIFIED",
+    "internshipUrl": "https://hr.meitu.com/en/jobCampus/5996c55a-6237-4732-bee0-89b8ce53bbad"
+  },
+  {
+    "id": "73fc8001-04b5-4f0d-89d2-000000000018",
+    "name": "米哈游",
+    "aliases": [
+      "miHoYo",
+      "mihoyo",
+      "米哈游miHoYo"
+    ],
+    "campusUrl": "https://jobs.mihoyo.com/#/campus",
+    "status": "VERIFIED",
+    "internshipUrl": "https://jobs.mihoyo.com/#/campus/position/8337",
+    "socialUrl": "https://jobs.mihoyo.com"
+  },
+  {
+    "id": "73fc8001-04b5-4f0d-89d2-000000000019",
+    "name": "莉莉丝",
+    "aliases": [
+      "莉莉丝游戏",
+      "Lilith",
+      "lilith"
+    ],
+    "campusUrl": "https://lilithgames.jobs.feishu.cn/intern",
+    "socialUrl": "https://lilithgames.jobs.feishu.cn/intern",
+    "status": "VERIFIED",
+    "atsUrl": "https://lilithgames.jobs.feishu.cn/intern",
+    "internshipUrl": "https://lilithgames.jobs.feishu.cn/intern"
+  },
+  {
+    "id": "73fc8001-04b5-4f0d-89d2-000000000020",
+    "name": "58同城",
+    "aliases": [
+      "58 同城",
+      "58"
+    ],
+    "campusUrl": "https://app.mokahr.com/campus-recruitment/58/150953",
+    "status": "VERIFIED",
+    "atsUrl": "https://app.mokahr.com/campus-recruitment/58/150953",
+    "internshipUrl": "https://app.mokahr.com/campus-recruitment/58/150953"
+  },
+  {
+    "id": "73fc8001-04b5-4f0d-89d2-000000000021",
+    "name": "智谱AI",
+    "aliases": [
+      "智谱",
+      "智谱 AI",
+      "Zhipu",
+      "zhipu",
+      "GLM",
+      "ChatGLM"
+    ],
+    "campusUrl": "https://zhipu-ai.jobs.feishu.cn/",
+    "socialUrl": "https://zhipu-ai.jobs.feishu.cn/",
+    "status": "VERIFIED",
+    "atsUrl": "https://zhipu-ai.jobs.feishu.cn/",
+    "internshipUrl": "https://zhipu-ai.jobs.feishu.cn/"
+  },
+  {
+    "id": "73fc8001-04b5-4f0d-89d2-000000000022",
+    "name": "MiniMax",
+    "aliases": [
+      "稀宇科技",
+      "minimax"
+    ],
+    "campusUrl": "https://vrfi1sk8a0.jobs.feishu.cn/379481/?keywords=&category=&location=&project=7352753013591755047%2C7572193079274801454&type=&job_hot_flag=&current=1&limit=10&functionCategory=&tag=",
+    "socialUrl": "https://vrfi1sk8a0.jobs.feishu.cn/379481/?keywords=&category=&location=&project=7352753013591755047%2C7572193079274801454&type=&job_hot_flag=&current=1&limit=10&functionCategory=&tag=",
+    "status": "VERIFIED",
+    "atsUrl": "https://vrfi1sk8a0.jobs.feishu.cn/379481/?keywords=&category=&location=&project=7352753013591755047%2C7572193079274801454&type=&job_hot_flag=&current=1&limit=10&functionCategory=&tag=",
+    "internshipUrl": "https://vrfi1sk8a0.jobs.feishu.cn/379481/?keywords=&category=&location=&project=7352753013591755047%2C7572193079274801454&type=&job_hot_flag=&current=1&limit=10&functionCategory=&tag="
+  },
+  {
+    "id": "73fc8001-04b5-4f0d-89d2-000000000023",
+    "name": "月之暗面",
+    "aliases": [
+      "Kimi",
+      "kimi",
+      "Moonshot",
+      "moonshot",
+      "月之暗面 Kimi",
+      "月之暗面科技"
+    ],
+    "campusUrl": "https://careers.kimi.com/campus",
+    "status": "VERIFIED",
+    "internshipUrl": "https://careers.kimi.com/campus"
+  },
+  {
+    "id": "73fc8001-04b5-4f0d-89d2-000000000024",
+    "name": "零一万物",
+    "aliases": [
+      "01.AI",
+      "零一"
+    ],
+    "campusUrl": "https://01ai.jobs.feishu.cn/index/position/7686495536619522310/detail",
+    "socialUrl": "https://01ai.jobs.feishu.cn/index/position/7686495536619522310/detail",
+    "status": "VERIFIED",
+    "atsUrl": "https://01ai.jobs.feishu.cn/index/position/7686495536619522310/detail",
+    "internshipUrl": "https://01ai.jobs.feishu.cn/index/position/7686495536619522310/detail"
+  },
+  {
+    "id": "73fc8001-04b5-4f0d-89d2-000000000025",
+    "name": "百川智能",
+    "aliases": [
+      "百川",
+      "Baichuan"
+    ],
+    "campusUrl": "https://cq6qe6bvfr6.jobs.feishu.cn/646926/?keywords=&category=&location=&project=7676369353193589042&type=&job_hot_flag=&current=1&limit=10&functionCategory=&tag=",
+    "socialUrl": "https://cq6qe6bvfr6.jobs.feishu.cn/646926/?keywords=&category=&location=&project=7676369353193589042&type=&job_hot_flag=&current=1&limit=10&functionCategory=&tag=",
+    "status": "VERIFIED",
+    "atsUrl": "https://cq6qe6bvfr6.jobs.feishu.cn/646926/?keywords=&category=&location=&project=7676369353193589042&type=&job_hot_flag=&current=1&limit=10&functionCategory=&tag=",
+    "internshipUrl": "https://cq6qe6bvfr6.jobs.feishu.cn/646926/?keywords=&category=&location=&project=7676369353193589042&type=&job_hot_flag=&current=1&limit=10&functionCategory=&tag="
+  },
+  {
+    "id": "73fc8001-04b5-4f0d-89d2-000000000026",
+    "name": "深势科技",
+    "aliases": [
+      "深势",
+      "DP Technology",
+      "DPTechnology",
+      "DP",
+      "深势科技 DP Technology"
+    ],
+    "campusUrl": "https://dptechnology.jobs.feishu.cn/index/position/7629336030457530666/detail",
+    "socialUrl": "https://dptechnology.jobs.feishu.cn/index/position/7629336030457530666/detail",
+    "status": "VERIFIED",
+    "atsUrl": "https://dptechnology.jobs.feishu.cn/index/position/7629336030457530666/detail",
+    "internshipUrl": "https://dptechnology.jobs.feishu.cn/index/position/7629336030457530666/detail"
+  },
+  {
+    "id": "73fc8001-04b5-4f0d-89d2-000000000027",
+    "name": "Dify",
+    "aliases": [
+      "LangGenius",
+      "DifyLangGenius",
+      "Dify／LangGenius"
+    ],
+    "campusUrl": "https://join.dify.ai/roles",
+    "socialUrl": "https://join.dify.ai/roles",
+    "status": "VERIFIED",
+    "internshipUrl": "https://join.dify.ai/roles"
+  },
+  {
+    "id": "73fc8001-04b5-4f0d-89d2-000000000028",
+    "name": "面壁智能",
+    "aliases": [
+      "面壁",
+      "OpenBMB",
+      "openbmb"
+    ],
+    "campusUrl": "https://modelbest.jobs.feishu.cn/",
+    "socialUrl": "https://modelbest.jobs.feishu.cn/",
+    "status": "VERIFIED",
+    "atsUrl": "https://modelbest.jobs.feishu.cn/",
+    "internshipUrl": "https://modelbest.jobs.feishu.cn/"
+  },
+  {
+    "id": "73fc8001-04b5-4f0d-89d2-000000000029",
+    "name": "阶跃星辰",
+    "aliases": [
+      "StepFun",
+      "阶跃"
+    ],
+    "campusUrl": "https://app.mokahr.com/campus-recruitment/step/94905#/",
+    "status": "VERIFIED",
+    "atsUrl": "https://app.mokahr.com/campus-recruitment/step/94905#/",
+    "internshipUrl": "https://app.mokahr.com/campus-recruitment/step/94905#/"
+  },
+  {
+    "id": "73fc8001-04b5-4f0d-89d2-000000000030",
+    "name": "深言科技",
+    "aliases": [
+      "深言",
+      "Shenyan"
+    ],
+    "campusUrl": "https://deeplang.jobs.feishu.cn/",
+    "socialUrl": "https://deeplang.jobs.feishu.cn/",
+    "status": "VERIFIED",
+    "atsUrl": "https://deeplang.jobs.feishu.cn/",
+    "internshipUrl": "https://deeplang.jobs.feishu.cn/"
+  },
+  {
+    "id": "73fc8001-04b5-4f0d-89d2-000000000031",
+    "name": "Noumena",
+    "aliases": [
+      "物自体科技",
+      "Noumena物自体科技",
+      "Noumena／物自体科技"
+    ],
+    "campusUrl": "https://www.noumena.com.cn/career/",
+    "socialUrl": "https://www.noumena.com.cn/career/",
+    "status": "VERIFIED",
+    "internshipUrl": "https://www.noumena.com.cn/career/"
+  },
+  {
+    "id": "73fc8001-04b5-4f0d-89d2-000000000032",
+    "name": "Lumicross",
+    "aliases": [
+      "lumicross",
+      "光跃"
+    ],
+    "campusUrl": "https://lumicross.ai/careers",
+    "socialUrl": "https://lumicross.ai/careers",
+    "status": "VERIFIED",
+    "internshipUrl": "https://lumicross.ai/careers"
+  },
+  {
+    "id": "73fc8001-04b5-4f0d-89d2-000000000033",
+    "name": "砚思智能",
+    "aliases": [
+      "InkMind",
+      "InkMind AI",
+      "砚思",
+      "砚思智能 InkMind AI"
+    ],
+    "campusUrl": "https://offerdao.ai/j/agent_0e1vqmm7tk3pj9",
+    "socialUrl": "https://offerdao.ai/j/agent_0e1vqmm7tk3pj9",
+    "status": "VERIFIED",
+    "internshipUrl": "https://offerdao.ai/j/agent_0e1vqmm7tk3pj9"
+  },
+  {
+    "id": "73fc8001-04b5-4f0d-89d2-000000000034",
+    "name": "Efflora",
+    "aliases": [
+      "efflora"
+    ],
+    "campusUrl": "https://offerdao.ai/j/agent_alcpfwk9tjx7li",
+    "socialUrl": "https://offerdao.ai/j/agent_alcpfwk9tjx7li",
+    "status": "VERIFIED",
+    "internshipUrl": "https://offerdao.ai/j/agent_alcpfwk9tjx7li"
+  },
+  {
+    "id": "73fc8001-04b5-4f0d-89d2-000000000035",
+    "name": "心识宇宙",
+    "aliases": [
+      "Mindverse",
+      "心识宇宙 Mindverse"
+    ],
+    "campusUrl": "https://mindverse.jobs.feishu.cn/index",
+    "socialUrl": "https://mindverse.jobs.feishu.cn/index",
+    "status": "VERIFIED",
+    "atsUrl": "https://mindverse.jobs.feishu.cn/index"
+  },
+  {
+    "id": "73fc8001-04b5-4f0d-89d2-000000000036",
+    "name": "Fellou",
+    "aliases": [
+      "fellou",
+      "Fellou AI"
+    ],
+    "campusUrl": "https://salt-sovereign-101.notion.site/Fellou-Join-Us-14936270eaab8095bfd2cfe72a682ead",
+    "socialUrl": "https://salt-sovereign-101.notion.site/Fellou-Join-Us-14936270eaab8095bfd2cfe72a682ead",
+    "status": "VERIFIED",
+    "internshipUrl": "https://salt-sovereign-101.notion.site/Fellou-Join-Us-14936270eaab8095bfd2cfe72a682ead"
+  },
+  {
+    "id": "73fc8001-04b5-4f0d-89d2-000000000037",
+    "name": "高斯记忆智能科技",
+    "aliases": [
+      "高斯记忆",
+      "高斯记忆智能"
+    ],
+    "campusUrl": "https://www.deizao.net/m/index/shixixq/jobid/218862",
+    "socialUrl": "https://www.deizao.net/m/index/shixixq/jobid/218862",
+    "status": "VERIFIED",
+    "internshipUrl": "https://www.deizao.net/m/index/shixixq/jobid/218862"
+  },
+  {
+    "id": "73fc8001-04b5-4f0d-89d2-000000000038",
+    "name": "飞派科技",
+    "aliases": [
+      "飞派"
+    ],
+    "campusUrl": "https://flypai.com/jobs.html",
+    "socialUrl": "https://flypai.com/jobs.html",
+    "status": "VERIFIED",
+    "internshipUrl": "https://flypai.com/jobs.html"
+  },
+  {
+    "id": "73fc8001-04b5-4f0d-89d2-000000000039",
+    "name": "清桓科技",
+    "aliases": [
+      "oklik",
+      "清桓科技 oklik",
+      "清桓"
+    ],
+    "campusUrl": "https://www.deizao.net/m/index/shixixq/jobid/103558",
+    "socialUrl": "https://www.deizao.net/m/index/shixixq/jobid/103558",
+    "status": "VERIFIED",
+    "internshipUrl": "https://www.deizao.net/m/index/shixixq/jobid/103558"
+  },
+  {
+    "id": "73fc8001-04b5-4f0d-89d2-000000000040",
+    "name": "硅基流动",
+    "aliases": [
+      "SiliconFlow",
+      "siliconflow"
+    ],
+    "campusUrl": "https://www.shushuqiuzhi.com/article/235267",
+    "socialUrl": "https://www.shushuqiuzhi.com/article/235267",
+    "status": "VERIFIED",
+    "internshipUrl": "https://www.shushuqiuzhi.com/article/235267"
+  },
+  {
+    "id": "73fc8001-04b5-4f0d-89d2-000000000041",
+    "name": "Flowith",
+    "aliases": [
+      "flowith"
+    ],
+    "campusUrl": "https://apply.workable.com/flowith/",
+    "socialUrl": "https://apply.workable.com/flowith/",
+    "status": "VERIFIED",
+    "internshipUrl": "https://apply.workable.com/flowith/"
+  },
+  {
+    "id": "73fc8001-04b5-4f0d-89d2-000000000042",
+    "name": "记忆张量",
+    "aliases": [
+      "Memtensor",
+      "Memtensor 记忆张量"
+    ],
+    "campusUrl": "https://app.mokahr.com/social-recruitment/memtensor/182130?locale=zh-CN",
+    "socialUrl": "https://app.mokahr.com/social-recruitment/memtensor/182130?locale=zh-CN",
+    "status": "VERIFIED",
+    "atsUrl": "https://app.mokahr.com/social-recruitment/memtensor/182130?locale=zh-CN",
+    "internshipUrl": "https://app.mokahr.com/social-recruitment/memtensor/182130?locale=zh-CN"
+  },
+  {
+    "id": "73fc8001-04b5-4f0d-89d2-000000000043",
+    "name": "百炼智能",
+    "aliases": [
+      "百炼"
+    ],
+    "campusUrl": "https://www.bailian-ai.com/joinus",
+    "socialUrl": "https://www.bailian-ai.com/joinus",
+    "status": "VERIFIED",
+    "internshipUrl": "https://www.bailian-ai.com/joinus"
+  },
+  {
+    "id": "73fc8001-04b5-4f0d-89d2-000000000044",
+    "name": "探知图灵",
+    "aliases": [
+      "探知",
+      "图灵"
+    ],
+    "campusUrl": "https://bangai.hina.com/",
+    "socialUrl": "https://bangai.hina.com/",
+    "status": "VERIFIED",
+    "internshipUrl": "https://bangai.hina.com/"
+  },
+  {
+    "id": "73fc8001-04b5-4f0d-89d2-000000000045",
+    "name": "实在智能",
+    "aliases": [
+      "实在"
+    ],
+    "campusUrl": "https://www.ai-indeed.com/apply",
+    "socialUrl": "https://www.ai-indeed.com/apply",
+    "status": "VERIFIED"
+  },
+  {
+    "id": "73fc8001-04b5-4f0d-89d2-000000000046",
+    "name": "循环智能",
+    "aliases": [
+      "Recurrent AI",
+      "循环"
+    ],
+    "campusUrl": "https://www.rcrai.com/about-us/join-us",
+    "socialUrl": "https://www.rcrai.com/about-us/join-us",
+    "status": "VERIFIED",
+    "internshipUrl": "https://www.rcrai.com/about-us/join-us"
+  },
+  {
+    "id": "73fc8001-04b5-4f0d-89d2-000000000047",
+    "name": "喵吉托游戏",
+    "aliases": [
+      "喵吉托"
+    ],
+    "campusUrl": "https://www.shixiseng.com/intern/inn_4igduj18tp2h?pcm=pc_SearchList",
+    "socialUrl": "https://www.shixiseng.com/intern/inn_4igduj18tp2h?pcm=pc_SearchList",
+    "status": "VERIFIED",
+    "internshipUrl": "https://www.shixiseng.com/intern/inn_4igduj18tp2h?pcm=pc_SearchList"
+  },
+  {
+    "id": "73fc8001-04b5-4f0d-89d2-000000000048",
+    "name": "泽荙科技",
+    "aliases": [
+      "泽荙"
+    ],
+    "campusUrl": "https://www.shixiseng.com/intern/inn_1jznpdncmu74",
+    "socialUrl": "https://www.shixiseng.com/intern/inn_1jznpdncmu74",
+    "status": "VERIFIED",
+    "internshipUrl": "https://www.shixiseng.com/intern/inn_1jznpdncmu74"
+  },
+  {
+    "id": "73fc8001-04b5-4f0d-89d2-000000000049",
+    "name": "FrameX",
+    "aliases": [
+      "framex"
+    ],
+    "campusUrl": "https://github.com/ruanyf/weekly/issues/10124",
+    "socialUrl": "https://github.com/ruanyf/weekly/issues/10124",
+    "status": "VERIFIED",
+    "internshipUrl": "https://github.com/ruanyf/weekly/issues/10124"
+  },
+  {
+    "id": "73fc8001-04b5-4f0d-89d2-000000000050",
+    "name": "跨赴科技",
+    "aliases": [
+      "跨赴"
+    ],
+    "campusUrl": "https://www.shixiseng.com/intern/inn_dkigifanttmo?pcm=pc_SearchList",
+    "socialUrl": "https://www.shixiseng.com/intern/inn_dkigifanttmo?pcm=pc_SearchList",
+    "status": "VERIFIED",
+    "internshipUrl": "https://www.shixiseng.com/intern/inn_dkigifanttmo?pcm=pc_SearchList"
+  },
+  {
+    "id": "73fc8001-04b5-4f0d-89d2-000000000051",
+    "name": "LiblibAI",
+    "aliases": [
+      "奇点星宇",
+      "LiblibAI奇点星宇",
+      "LiblibAI／奇点星宇"
+    ],
+    "campusUrl": "https://www.liblib.art/us/joinus",
+    "socialUrl": "https://www.liblib.art/us/joinus",
+    "status": "VERIFIED",
+    "internshipUrl": "https://www.liblib.art/us/joinus"
+  },
+  {
+    "id": "73fc8001-04b5-4f0d-89d2-000000000052",
+    "name": "爱诗科技",
+    "aliases": [
+      "爱诗",
+      "PixVerse",
+      "pixverse",
+      "爱诗科技 PixVerse"
+    ],
+    "campusUrl": "https://pixverse.ai/en/careers",
+    "socialUrl": "https://pixverse.ai/en/careers",
+    "status": "VERIFIED",
+    "internshipUrl": "https://pixverse.ai/en/careers"
+  },
+  {
+    "id": "73fc8001-04b5-4f0d-89d2-000000000053",
+    "name": "云知声",
+    "aliases": [
+      "Unisound"
+    ],
+    "campusUrl": "https://www.unisound.com/careers",
+    "socialUrl": "https://www.unisound.com/careers",
+    "status": "VERIFIED",
+    "internshipUrl": "https://www.unisound.com/careers"
+  },
+  {
+    "id": "73fc8001-04b5-4f0d-89d2-000000000054",
+    "name": "格物 AI",
+    "aliases": [
+      "青领联创",
+      "格物 AI青领联创",
+      "格物 AI／青领联创"
+    ],
+    "campusUrl": "https://www.shixiseng.com/intern/inn_xjlug3fiiscq",
+    "socialUrl": "https://www.shixiseng.com/intern/inn_xjlug3fiiscq",
+    "status": "VERIFIED",
+    "internshipUrl": "https://www.shixiseng.com/intern/inn_xjlug3fiiscq"
+  },
+  {
+    "id": "73fc8001-04b5-4f0d-89d2-000000000055",
+    "name": "Lessie AI",
+    "aliases": [
+      "指数科技",
+      "Lessie AI指数科技",
+      "Lessie AI／指数科技"
+    ],
+    "campusUrl": "https://lessie.ai/zh/about-us",
+    "socialUrl": "https://lessie.ai/zh/about-us",
+    "status": "VERIFIED",
+    "internshipUrl": "https://lessie.ai/zh/about-us"
+  },
+  {
+    "id": "73fc8001-04b5-4f0d-89d2-000000000056",
+    "name": "明心数智",
+    "aliases": [
+      "明心"
+    ],
+    "campusUrl": "https://www.deizao.net/m/index/shixixq/jobid/152268",
+    "socialUrl": "https://www.deizao.net/m/index/shixixq/jobid/152268",
+    "status": "VERIFIED"
+  },
+  {
+    "id": "73fc8001-04b5-4f0d-89d2-000000000057",
+    "name": "识流",
+    "aliases": [
+      "AI",
+      "识流 AI"
+    ],
+    "campusUrl": "https://m.okjike.com/users/575CA77A-1011-41C9-8B35-AE703251C810",
+    "socialUrl": "https://m.okjike.com/users/575CA77A-1011-41C9-8B35-AE703251C810",
+    "status": "VERIFIED",
+    "internshipUrl": "https://m.okjike.com/users/575CA77A-1011-41C9-8B35-AE703251C810"
+  },
+  {
+    "id": "73fc8001-04b5-4f0d-89d2-000000000058",
+    "name": "秘塔科技",
+    "aliases": [
+      "秘塔",
+      "Metaso",
+      "metaso",
+      "秘塔AI"
+    ],
+    "campusUrl": "https://aeo.uibe.edu.cn/front/zwxx.jspa?xqzwId=43574&zpxxId=128296",
+    "socialUrl": "https://aeo.uibe.edu.cn/front/zwxx.jspa?xqzwId=43574&zpxxId=128296",
+    "status": "VERIFIED",
+    "internshipUrl": "https://aeo.uibe.edu.cn/front/zwxx.jspa?xqzwId=43574&zpxxId=128296"
+  },
+  {
+    "id": "73fc8001-04b5-4f0d-89d2-000000000059",
+    "name": "生数科技",
+    "aliases": [
+      "生数",
+      "Vidu",
+      "vidu"
+    ],
+    "campusUrl": "https://shengshu.jobs.feishu.cn/",
+    "socialUrl": "https://shengshu.jobs.feishu.cn/",
+    "status": "VERIFIED",
+    "atsUrl": "https://shengshu.jobs.feishu.cn/"
+  },
+  {
+    "id": "73fc8001-04b5-4f0d-89d2-000000000060",
+    "name": "澜舟科技",
+    "aliases": [
+      "澜舟",
+      "Langboat"
+    ],
+    "campusUrl": "https://www.langboat.com/about?module=join",
+    "socialUrl": "https://www.langboat.com/about?module=join",
+    "status": "VERIFIED",
+    "internshipUrl": "https://www.langboat.com/about?module=join"
+  },
+  {
+    "id": "73fc8001-04b5-4f0d-89d2-000000000061",
+    "name": "Sand.ai",
+    "aliases": [
+      "sand",
+      "SandAI",
+      "sand.ai"
+    ],
+    "campusUrl": "https://sand.ai/about-us",
+    "socialUrl": "https://sand.ai/about-us",
+    "status": "VERIFIED",
+    "internshipUrl": "https://sand.ai/about-us"
+  },
+  {
+    "id": "73fc8001-04b5-4f0d-89d2-000000000062",
+    "name": "松鼠",
+    "aliases": [
+      "AI",
+      "松鼠 AI"
+    ],
+    "campusUrl": "https://www.nowcoder.com/jobs/detail/393776",
+    "socialUrl": "https://www.nowcoder.com/jobs/detail/393776",
+    "status": "VERIFIED",
+    "internshipUrl": "https://www.nowcoder.com/jobs/detail/393776"
+  },
+  {
+    "id": "73fc8001-04b5-4f0d-89d2-000000000063",
+    "name": "深度求索",
+    "aliases": [
+      "DeepSeek",
+      "deepseek",
+      "DeepSeek 深度求索"
+    ],
+    "campusUrl": "https://talent.deepseek.com/",
+    "socialUrl": "https://talent.deepseek.com/",
+    "status": "VERIFIED",
+    "internshipUrl": "https://talent.deepseek.com/"
+  },
+  {
+    "id": "73fc8001-04b5-4f0d-89d2-000000000064",
+    "name": "深度好奇",
+    "aliases": [
+      "DeepCuriosity"
+    ],
+    "campusUrl": "https://www.zhaopin.com/companydetail/CZ753198770.htm",
+    "socialUrl": "https://www.zhaopin.com/companydetail/CZ753198770.htm",
+    "status": "VERIFIED",
+    "internshipUrl": "https://www.zhaopin.com/companydetail/CZ753198770.htm"
+  },
+  {
+    "id": "73fc8001-04b5-4f0d-89d2-000000000065",
+    "name": "智象未来",
+    "aliases": [
+      "HiDream",
+      "hidream",
+      "智象未来 HiDream"
+    ],
+    "campusUrl": "https://hidreamai.com/home/careers",
+    "socialUrl": "https://hidreamai.com/home/careers",
+    "status": "VERIFIED",
+    "internshipUrl": "https://hidreamai.com/home/careers"
+  },
+  {
+    "id": "73fc8001-04b5-4f0d-89d2-000000000066",
+    "name": "RockAI",
+    "aliases": [
+      "rockai",
+      "Rock AI"
+    ],
+    "campusUrl": "https://rockai.zhiye.com/campus/jobs",
+    "status": "VERIFIED",
+    "atsUrl": "https://rockai.zhiye.com/campus/jobs",
+    "internshipUrl": "https://rockai.zhiye.com/campus/jobs"
+  },
+  {
+    "id": "73fc8001-04b5-4f0d-89d2-000000000067",
+    "name": "YouMind",
+    "aliases": [
+      "youmind",
+      "YouMind AI"
+    ],
+    "campusUrl": "https://fast.v2ex.com/t/1131739",
+    "socialUrl": "https://fast.v2ex.com/t/1131739",
+    "status": "VERIFIED",
+    "internshipUrl": "https://fast.v2ex.com/t/1131739"
+  },
+  {
+    "id": "73fc8001-04b5-4f0d-89d2-000000000068",
+    "name": "无限光年",
+    "aliases": [
+      "无限光年科技"
+    ],
+    "campusUrl": "https://www.shixiseng.com/com/com_zg6kxik4gyk1",
+    "socialUrl": "https://www.shixiseng.com/com/com_zg6kxik4gyk1",
+    "status": "VERIFIED",
+    "internshipUrl": "https://www.shixiseng.com/com/com_zg6kxik4gyk1"
+  },
+  {
+    "id": "73fc8001-04b5-4f0d-89d2-000000000069",
+    "name": "聆心智能",
+    "aliases": [
+      "聆心"
+    ],
+    "campusUrl": "https://www.shushuqiuzhi.com/position/143510",
+    "socialUrl": "https://www.shushuqiuzhi.com/position/143510",
+    "status": "VERIFIED",
+    "internshipUrl": "https://www.shushuqiuzhi.com/position/143510"
+  },
+  {
+    "id": "73fc8001-04b5-4f0d-89d2-000000000070",
+    "name": "西湖心辰",
+    "aliases": [
+      "心辰"
+    ],
+    "campusUrl": "https://m.zhipin.com/companys/0fee32b4681aab841Hdy3dy5FlU~.html",
+    "socialUrl": "https://m.zhipin.com/companys/0fee32b4681aab841Hdy3dy5FlU~.html",
+    "status": "VERIFIED",
+    "internshipUrl": "https://m.zhipin.com/companys/0fee32b4681aab841Hdy3dy5FlU~.html"
+  },
+  {
+    "id": "73fc8001-04b5-4f0d-89d2-000000000071",
+    "name": "奥创光年",
+    "aliases": [
+      "MOGIC",
+      "mogic",
+      "奥创光年 MOGIC"
+    ],
+    "campusUrl": "https://getmogic.com/about.html",
+    "socialUrl": "https://getmogic.com/about.html",
+    "status": "VERIFIED",
+    "internshipUrl": "https://getmogic.com/about.html"
+  },
+  {
+    "id": "73fc8001-04b5-4f0d-89d2-000000000072",
+    "name": "波形智能",
+    "aliases": [
+      "波形"
+    ],
+    "campusUrl": "https://www.shixiseng.com/intern/inn_tsyympmgagyb",
+    "socialUrl": "https://www.shixiseng.com/intern/inn_tsyympmgagyb",
+    "status": "VERIFIED",
+    "internshipUrl": "https://www.shixiseng.com/intern/inn_tsyympmgagyb"
+  },
+  {
+    "id": "73fc8001-04b5-4f0d-89d2-000000000073",
+    "name": "硅心科技",
+    "aliases": [
+      "aiXcoder",
+      "aixcoder",
+      "硅心",
+      "硅心科技 aiXcoder"
+    ],
+    "campusUrl": "https://www.deizao.net/m/index/shixixq/jobid/150486",
+    "socialUrl": "https://www.deizao.net/m/index/shixixq/jobid/150486",
+    "status": "VERIFIED",
+    "internshipUrl": "https://www.deizao.net/m/index/shixixq/jobid/150486"
+  },
+  {
+    "id": "73fc8001-04b5-4f0d-89d2-000000000074",
+    "name": "潞晨科技",
+    "aliases": [
+      "潞晨",
+      "Colossal-AI"
+    ],
+    "campusUrl": "https://www.luchentech.com/join",
+    "socialUrl": "https://www.luchentech.com/join",
+    "status": "VERIFIED",
+    "internshipUrl": "https://www.luchentech.com/join"
+  },
+  {
+    "id": "73fc8001-04b5-4f0d-89d2-000000000075",
+    "name": "衔远科技",
+    "aliases": [
+      "Frontis",
+      "frontis",
+      "衔远",
+      "衔远科技 Frontis"
+    ],
+    "campusUrl": "https://www.frontis.cn/about.html",
+    "socialUrl": "https://www.frontis.cn/about.html",
+    "status": "VERIFIED",
+    "internshipUrl": "https://www.frontis.cn/about.html"
+  },
+  {
+    "id": "73fc8001-04b5-4f0d-89d2-000000000076",
+    "name": "行者AI",
+    "aliases": [
+      "行者",
+      "行者 AI"
+    ],
+    "campusUrl": "https://www.xingzheai.cn/joinus",
+    "socialUrl": "https://www.xingzheai.cn/joinus",
+    "status": "VERIFIED",
+    "internshipUrl": "https://www.xingzheai.cn/joinus"
+  },
+  {
+    "id": "73fc8001-04b5-4f0d-89d2-000000000077",
+    "name": "元石科技",
+    "aliases": [
+      "元石"
+    ],
+    "campusUrl": "https://www.yosee.com/jobs.html#internship-positions",
+    "socialUrl": "https://www.yosee.com/jobs.html#internship-positions",
+    "status": "VERIFIED",
+    "internshipUrl": "https://www.yosee.com/jobs.html#internship-positions"
+  },
+  {
+    "id": "73fc8001-04b5-4f0d-89d2-000000000078",
+    "name": "Corvio",
+    "aliases": [
+      "corvio"
+    ],
+    "campusUrl": "https://corvio.ai/zh-hans/careers/product-intern",
+    "socialUrl": "https://corvio.ai/zh-hans/careers/product-intern",
+    "status": "VERIFIED",
+    "internshipUrl": "https://corvio.ai/zh-hans/careers/product-intern"
+  },
+  {
+    "id": "73fc8001-04b5-4f0d-89d2-000000000079",
+    "name": "上海布鲁多特智能科技",
+    "aliases": [
+      "上海布鲁多特",
+      "上海布鲁多特智能"
+    ],
+    "campusUrl": "https://www.zhipin.com/zhaopin/491e9a10e30037b50nx92t68/",
+    "socialUrl": "https://www.zhipin.com/zhaopin/491e9a10e30037b50nx92t68/",
+    "status": "VERIFIED",
+    "internshipUrl": "https://www.zhipin.com/zhaopin/491e9a10e30037b50nx92t68/"
+  },
+  {
+    "id": "73fc8001-04b5-4f0d-89d2-000000000080",
+    "name": "海纳 AI",
+    "aliases": [
+      "群星闪耀",
+      "海纳 AI群星闪耀",
+      "海纳 AI／群星闪耀"
+    ],
+    "campusUrl": "https://www.hina.com/",
+    "socialUrl": "https://www.hina.com/",
+    "status": "VERIFIED"
+  },
+  {
+    "id": "73fc8001-04b5-4f0d-89d2-000000000081",
+    "name": "同花顺",
+    "aliases": [
+      "核新同花顺",
+      "THS"
+    ],
+    "campusUrl": "https://campus.10jqka.com.cn/job/detail?id=2257",
+    "status": "VERIFIED",
+    "internshipUrl": "https://campus.10jqka.com.cn/job/detail?id=2257"
+  },
+  {
+    "id": "73fc8001-04b5-4f0d-89d2-000000000082",
+    "name": "合合信息",
+    "aliases": [
+      "合合"
+    ],
+    "campusUrl": "https://intsig.zhiye.com/campus/jobs",
+    "status": "VERIFIED",
+    "atsUrl": "https://intsig.zhiye.com/campus/jobs",
+    "internshipUrl": "https://intsig.zhiye.com/campus/jobs"
+  },
+  {
+    "id": "73fc8001-04b5-4f0d-89d2-000000000083",
+    "name": "深信服",
+    "aliases": [
+      "Sangfor",
+      "sangfor"
+    ],
+    "campusUrl": "https://hr.sangfor.com/schoolRecruitment/trainee",
+    "socialUrl": "https://hr.sangfor.com/schoolRecruitment/trainee",
+    "status": "VERIFIED",
+    "internshipUrl": "https://hr.sangfor.com/schoolRecruitment/trainee"
+  },
+  {
+    "id": "73fc8001-04b5-4f0d-89d2-000000000084",
+    "name": "奇安信",
+    "aliases": [
+      "QiAnXin",
+      "qianxin"
+    ],
+    "campusUrl": "https://campus.qianxin.com/campus/internJobSearch",
+    "status": "VERIFIED",
+    "internshipUrl": "https://campus.qianxin.com/campus/internJobSearch"
+  },
+  {
+    "id": "73fc8001-04b5-4f0d-89d2-000000000085",
+    "name": "平安科技",
+    "aliases": [
+      "平安"
+    ],
+    "campusUrl": "https://campus.pingan.com/tech",
+    "status": "VERIFIED",
+    "internshipUrl": "https://campus.pingan.com/tech"
+  },
+  {
+    "id": "73fc8001-04b5-4f0d-89d2-000000000086",
+    "name": "有赞",
+    "aliases": [
+      "Youzan"
+    ],
+    "campusUrl": "https://youzan.zhiye.com/",
+    "socialUrl": "https://youzan.zhiye.com/",
+    "status": "VERIFIED",
+    "atsUrl": "https://youzan.zhiye.com/",
+    "internshipUrl": "https://youzan.zhiye.com/"
+  },
+  {
+    "id": "73fc8001-04b5-4f0d-89d2-000000000087",
+    "name": "金山办公",
+    "aliases": [
+      "WPS",
+      "wps",
+      "金山",
+      "Kingsoft"
+    ],
+    "campusUrl": "https://join.wps.cn/",
+    "socialUrl": "https://join.wps.cn/",
+    "status": "VERIFIED",
+    "internshipUrl": "https://join.wps.cn/"
+  },
+  {
+    "id": "73fc8001-04b5-4f0d-89d2-000000000088",
+    "name": "明略科技",
+    "aliases": [
+      "明略"
+    ],
+    "campusUrl": "https://mininglamp.zhiye.com/",
+    "socialUrl": "https://mininglamp.zhiye.com/",
+    "status": "VERIFIED",
+    "atsUrl": "https://mininglamp.zhiye.com/",
+    "internshipUrl": "https://mininglamp.zhiye.com/"
+  },
+  {
+    "id": "73fc8001-04b5-4f0d-89d2-000000000089",
+    "name": "第四范式",
+    "aliases": [
+      "4Paradigm",
+      "4paradigm"
+    ],
+    "campusUrl": "https://www.4paradigm.com/about/hr.html",
+    "socialUrl": "https://www.4paradigm.com/about/hr.html",
+    "status": "VERIFIED",
+    "internshipUrl": "https://www.4paradigm.com/about/hr.html"
+  },
+  {
+    "id": "73fc8001-04b5-4f0d-89d2-000000000090",
+    "name": "博彦科技",
+    "aliases": [
+      "博彦"
+    ],
+    "campusUrl": "https://careers-beyondsoft.icims.com/jobs/intro?hashed=-435621440",
+    "socialUrl": "https://careers-beyondsoft.icims.com/jobs/intro?hashed=-435621440",
+    "status": "VERIFIED",
+    "internshipUrl": "https://careers-beyondsoft.icims.com/jobs/intro?hashed=-435621440"
+  },
+  {
+    "id": "73fc8001-04b5-4f0d-89d2-000000000091",
+    "name": "九章云极",
+    "aliases": [
+      "DataCanvas",
+      "九章云极 DataCanvas"
+    ],
+    "campusUrl": "https://www.shushuqiuzhi.com/position/164494",
+    "socialUrl": "https://www.shushuqiuzhi.com/position/164494",
+    "status": "VERIFIED",
+    "internshipUrl": "https://www.shushuqiuzhi.com/position/164494"
+  },
+  {
+    "id": "73fc8001-04b5-4f0d-89d2-000000000092",
+    "name": "万兴科技",
+    "aliases": [
+      "Wondershare",
+      "万兴"
+    ],
+    "campusUrl": "https://wondersharecampus.zhiye.com/intern/jobs",
+    "status": "VERIFIED",
+    "atsUrl": "https://wondersharecampus.zhiye.com/intern/jobs",
+    "internshipUrl": "https://wondersharecampus.zhiye.com/intern/jobs"
+  },
+  {
+    "id": "73fc8001-04b5-4f0d-89d2-000000000093",
+    "name": "凌志软件",
+    "aliases": [
+      "凌志"
+    ],
+    "campusUrl": "https://www.linkstec.com/joinus/",
+    "socialUrl": "https://www.linkstec.com/joinus/",
+    "status": "VERIFIED",
+    "internshipUrl": "https://www.linkstec.com/joinus/"
+  },
+  {
+    "id": "73fc8001-04b5-4f0d-89d2-000000000094",
+    "name": "致远",
+    "aliases": [
+      "致远互联",
+      "Seeyon"
+    ],
+    "campusUrl": "https://www.seeyon.com/Index/job/p/index.html",
+    "socialUrl": "https://www.seeyon.com/Index/job/p/index.html",
+    "status": "VERIFIED",
+    "internshipUrl": "https://www.seeyon.com/Index/job/p/index.html"
+  },
+  {
+    "id": "73fc8001-04b5-4f0d-89d2-000000000095",
+    "name": "泛微",
+    "aliases": [
+      "泛微网络",
+      "Weaver"
+    ],
+    "campusUrl": "https://www.weaver.com.cn/recruit/social.html",
+    "socialUrl": "https://www.weaver.com.cn/recruit/social.html",
+    "status": "VERIFIED",
+    "internshipUrl": "https://www.weaver.com.cn/recruit/social.html"
+  },
+  {
+    "id": "73fc8001-04b5-4f0d-89d2-000000000096",
+    "name": "百融智能",
+    "aliases": [
+      "百融云创",
+      "百融智能百融云创",
+      "百融",
+      "百融智能／百融云创"
+    ],
+    "campusUrl": "https://careers.brgroup.com/jobs?recruitmentType=campus",
+    "status": "VERIFIED",
+    "internshipUrl": "https://careers.brgroup.com/jobs?recruitmentType=campus"
+  },
+  {
+    "id": "73fc8001-04b5-4f0d-89d2-000000000097",
+    "name": "三六零",
+    "aliases": [
+      "360",
+      "三六零360",
+      "三六零／360"
+    ],
+    "campusUrl": "https://360campus.zhiye.com/intern/detail?jobAdId=b66429d4-e2ad-40d6-ac00-cd099f50b4e7",
+    "status": "VERIFIED",
+    "atsUrl": "https://360campus.zhiye.com/intern/detail?jobAdId=b66429d4-e2ad-40d6-ac00-cd099f50b4e7",
+    "internshipUrl": "https://360campus.zhiye.com/intern/detail?jobAdId=b66429d4-e2ad-40d6-ac00-cd099f50b4e7"
+  },
+  {
+    "id": "73fc8001-04b5-4f0d-89d2-000000000098",
+    "name": "用友",
+    "aliases": [
+      "用友网络",
+      "Yonyou",
+      "yonyou"
+    ],
+    "campusUrl": "https://career.yonyou.com/SU67ac41886202cc7916ae3029/pb/index.html",
+    "socialUrl": "https://career.yonyou.com/SU67ac41886202cc7916ae3029/pb/index.html",
+    "status": "VERIFIED",
+    "internshipUrl": "https://career.yonyou.com/SU67ac41886202cc7916ae3029/pb/index.html"
+  },
+  {
+    "id": "73fc8001-04b5-4f0d-89d2-000000000099",
+    "name": "金蝶",
+    "aliases": [
+      "Kingdee",
+      "kingdee"
+    ],
+    "campusUrl": "https://www.kingdee.com/job",
+    "socialUrl": "https://www.kingdee.com/job",
+    "status": "VERIFIED"
+  },
+  {
+    "id": "73fc8001-04b5-4f0d-89d2-000000000100",
+    "name": "达观",
+    "aliases": [
+      "达观数据",
+      "Datagrand"
+    ],
+    "campusUrl": "https://datagrand.com/join-us/",
+    "socialUrl": "https://datagrand.com/join-us/",
+    "status": "VERIFIED"
+  },
+  {
+    "id": "73fc8001-04b5-4f0d-89d2-000000000101",
+    "name": "恒生",
+    "aliases": [
+      "恒生电子",
+      "Hundsun"
+    ],
+    "campusUrl": "https://campus.hundsun.com/intern/jobs",
+    "status": "VERIFIED",
+    "internshipUrl": "https://campus.hundsun.com/intern/jobs"
+  },
+  {
+    "id": "73fc8001-04b5-4f0d-89d2-000000000102",
+    "name": "金证股份",
+    "aliases": [
+      "金证",
+      "Kingdom"
+    ],
+    "campusUrl": "https://szkingdom.zhiye.com/campus",
+    "status": "VERIFIED",
+    "atsUrl": "https://szkingdom.zhiye.com/campus"
+  },
+  {
+    "id": "73fc8001-04b5-4f0d-89d2-000000000103",
+    "name": "顶点软件",
+    "aliases": [
+      "顶点"
+    ],
+    "campusUrl": "https://wecruit.hotjob.cn/SU62d674e7bef57c0f7dbabf7a/mc/index",
+    "socialUrl": "https://wecruit.hotjob.cn/SU62d674e7bef57c0f7dbabf7a/mc/index",
+    "status": "VERIFIED",
+    "atsUrl": "https://wecruit.hotjob.cn/SU62d674e7bef57c0f7dbabf7a/mc/index"
+  },
+  {
+    "id": "73fc8001-04b5-4f0d-89d2-000000000104",
+    "name": "汉得信息",
+    "aliases": [
+      "汉得"
+    ],
+    "campusUrl": "https://hand-china.zhiye.com/campus",
+    "status": "VERIFIED",
+    "atsUrl": "https://hand-china.zhiye.com/campus"
+  },
+  {
+    "id": "73fc8001-04b5-4f0d-89d2-000000000105",
+    "name": "赛意信息",
+    "aliases": [
+      "赛意"
+    ],
+    "campusUrl": "https://www.chinasie.com/join_us/",
+    "socialUrl": "https://www.chinasie.com/join_us/",
+    "status": "VERIFIED"
+  },
+  {
+    "id": "73fc8001-04b5-4f0d-89d2-000000000106",
+    "name": "中软国际",
+    "aliases": [
+      "中软",
+      "Chinasoft"
+    ],
+    "campusUrl": "https://www.chinasofti.com/",
+    "socialUrl": "https://www.chinasofti.com/",
+    "status": "VERIFIED"
+  },
+  {
+    "id": "73fc8001-04b5-4f0d-89d2-000000000107",
+    "name": "中电金信",
+    "aliases": [
+      "中电",
+      "金信"
+    ],
+    "campusUrl": "https://en.gientech.com/job_index.html",
+    "socialUrl": "https://en.gientech.com/job_index.html",
+    "status": "VERIFIED"
+  },
+  {
+    "id": "73fc8001-04b5-4f0d-89d2-000000000108",
+    "name": "软通动力",
+    "aliases": [
+      "软通",
+      "iSoftStone"
+    ],
+    "campusUrl": "https://career.isoftstone.com/talent/htmls/xiaoyuanzhaopin/index.html",
+    "socialUrl": "https://career.isoftstone.com/talent/htmls/xiaoyuanzhaopin/index.html",
+    "status": "VERIFIED"
+  },
+  {
+    "id": "73fc8001-04b5-4f0d-89d2-000000000109",
+    "name": "青云",
+    "aliases": [
+      "青云科技",
+      "QingCloud",
+      "青云科技 QingCloud"
+    ],
+    "campusUrl": "https://www.qingcloud.com/jobs",
+    "socialUrl": "https://www.qingcloud.com/jobs",
+    "status": "VERIFIED"
+  },
+  {
+    "id": "73fc8001-04b5-4f0d-89d2-000000000110",
+    "name": "优刻得",
+    "aliases": [
+      "UCloud",
+      "ucloud",
+      "优刻得 UCloud"
+    ],
+    "campusUrl": "https://ucloud.zhiye.com/",
+    "socialUrl": "https://ucloud.zhiye.com/",
+    "status": "VERIFIED",
+    "atsUrl": "https://ucloud.zhiye.com/"
+  },
+  {
+    "id": "73fc8001-04b5-4f0d-89d2-000000000111",
+    "name": "七牛云",
+    "aliases": [
+      "Qiniu"
+    ],
+    "campusUrl": "https://campus.qiniu.com/campus/jobs",
+    "status": "VERIFIED"
+  },
+  {
+    "id": "73fc8001-04b5-4f0d-89d2-000000000112",
+    "name": "安恒",
+    "aliases": [
+      "安恒信息"
+    ],
+    "campusUrl": "https://ahxz.dbappsecurity.com.cn/jobs",
+    "socialUrl": "https://ahxz.dbappsecurity.com.cn/jobs",
+    "status": "VERIFIED"
+  },
+  {
+    "id": "73fc8001-04b5-4f0d-89d2-000000000113",
+    "name": "绿盟",
+    "aliases": [
+      "绿盟科技",
+      "NSFOCUS"
+    ],
+    "campusUrl": "https://www.nsfocus.com.cn/html/7/11/",
+    "socialUrl": "https://www.nsfocus.com.cn/html/7/11/",
+    "status": "VERIFIED"
+  },
+  {
+    "id": "73fc8001-04b5-4f0d-89d2-000000000114",
+    "name": "启明星辰",
+    "aliases": [
+      "Venustech"
+    ],
+    "campusUrl": "https://venustech.zhiye.com/Campus",
+    "socialUrl": "https://venustech.zhiye.com/Campus",
+    "status": "VERIFIED",
+    "atsUrl": "https://venustech.zhiye.com/Campus"
+  },
+  {
+    "id": "73fc8001-04b5-4f0d-89d2-000000000115",
+    "name": "东方国信",
+    "aliases": [
+      "国信",
+      "BONC"
+    ],
+    "campusUrl": "https://bonczp.zhiye.com/",
+    "socialUrl": "https://bonczp.zhiye.com/",
+    "status": "VERIFIED",
+    "atsUrl": "https://bonczp.zhiye.com/"
+  },
+  {
+    "id": "73fc8001-04b5-4f0d-89d2-000000000116",
+    "name": "拓尔思",
+    "aliases": [
+      "TRS",
+      "trs"
+    ],
+    "campusUrl": "https://www.trs.com.cn/",
+    "socialUrl": "https://www.trs.com.cn/",
+    "status": "VERIFIED"
+  },
+  {
+    "id": "73fc8001-04b5-4f0d-89d2-000000000117",
+    "name": "帆软",
+    "aliases": [
+      "FineReport",
+      "帆软软件"
+    ],
+    "campusUrl": "https://join.fanruan.com/trainee",
+    "socialUrl": "https://join.fanruan.com/trainee",
+    "status": "VERIFIED",
+    "internshipUrl": "https://join.fanruan.com/trainee"
+  },
+  {
+    "id": "73fc8001-04b5-4f0d-89d2-000000000118",
+    "name": "思迈特",
+    "aliases": [
+      "Smartbi",
+      "smartbi",
+      "思迈特 Smartbi"
+    ],
+    "campusUrl": "https://smartbizp.zhiye.com/",
+    "socialUrl": "https://smartbizp.zhiye.com/",
+    "status": "VERIFIED",
+    "atsUrl": "https://smartbizp.zhiye.com/",
+    "internshipUrl": "https://smartbizp.zhiye.com/"
+  },
+  {
+    "id": "73fc8001-04b5-4f0d-89d2-000000000119",
+    "name": "永洪科技",
+    "aliases": [
+      "永洪"
+    ],
+    "campusUrl": "https://m.yonghongtech.com/gy/gzjh/",
+    "socialUrl": "https://m.yonghongtech.com/gy/gzjh/",
+    "status": "VERIFIED"
+  },
+  {
+    "id": "73fc8001-04b5-4f0d-89d2-000000000120",
+    "name": "中科金财",
+    "aliases": [
+      "金财",
+      "Sinodata"
+    ],
+    "campusUrl": "https://www.sinodata.net.cn/zh-cn/jobs",
+    "socialUrl": "https://www.sinodata.net.cn/zh-cn/jobs",
+    "status": "VERIFIED"
+  },
+  {
+    "id": "73fc8001-04b5-4f0d-89d2-000000000121",
+    "name": "普元信息",
+    "aliases": [
+      "普元"
+    ],
+    "campusUrl": "https://primeton.com/about/join",
+    "socialUrl": "https://primeton.com/about/join",
+    "status": "VERIFIED"
+  },
+  {
+    "id": "73fc8001-04b5-4f0d-89d2-000000000122",
+    "name": "鼎捷数智",
+    "aliases": [
+      "鼎捷"
+    ],
+    "campusUrl": "https://digiwin.zhiye.com/campus/",
+    "status": "VERIFIED",
+    "atsUrl": "https://digiwin.zhiye.com/campus/"
+  },
+  {
+    "id": "73fc8001-04b5-4f0d-89d2-000000000123",
+    "name": "金山云",
+    "aliases": [
+      "Kingsoft Cloud"
+    ],
+    "campusUrl": "https://jssoft.zhiye.com/campus/jobs",
+    "status": "VERIFIED",
+    "atsUrl": "https://jssoft.zhiye.com/campus/jobs"
+  },
+  {
+    "id": "73fc8001-04b5-4f0d-89d2-000000000124",
+    "name": "税友集团",
+    "aliases": [
+      "税友"
+    ],
+    "campusUrl": "https://www.servyou.com.cn/JoinUs/Index/1027506735376922",
+    "socialUrl": "https://www.servyou.com.cn/JoinUs/Index/1027506735376922",
+    "status": "VERIFIED"
+  },
+  {
+    "id": "73fc8001-04b5-4f0d-89d2-000000000125",
+    "name": "福昕",
+    "aliases": [
+      "Foxit",
+      "foxit",
+      "福昕软件"
+    ],
+    "campusUrl": "https://www.foxitsoftware.cn/company/jobs.html",
+    "socialUrl": "https://www.foxitsoftware.cn/company/jobs.html",
+    "status": "VERIFIED"
+  },
+  {
+    "id": "73fc8001-04b5-4f0d-89d2-000000000126",
+    "name": "远光软件",
+    "aliases": [
+      "远光"
+    ],
+    "campusUrl": "https://ygsoft.zhiye.com/Campus",
+    "socialUrl": "https://ygsoft.zhiye.com/Campus",
+    "status": "VERIFIED",
+    "atsUrl": "https://ygsoft.zhiye.com/Campus"
+  },
+  {
+    "id": "73fc8001-04b5-4f0d-89d2-000000000127",
+    "name": "宇信科技",
+    "aliases": [
+      "宇信"
+    ],
+    "campusUrl": "https://yusys-campus.zhiye.com/",
+    "status": "VERIFIED",
+    "atsUrl": "https://yusys-campus.zhiye.com/"
+  },
+  {
+    "id": "73fc8001-04b5-4f0d-89d2-000000000128",
+    "name": "长亮科技",
+    "aliases": [
+      "长亮"
+    ],
+    "campusUrl": "https://www.sunline.cn/join-us.html",
+    "socialUrl": "https://www.sunline.cn/join-us.html",
+    "status": "VERIFIED"
+  },
+  {
+    "id": "73fc8001-04b5-4f0d-89d2-000000000129",
+    "name": "天阳科技",
+    "aliases": [
+      "天阳"
+    ],
+    "campusUrl": "https://jobs.tansun.com.cn/",
+    "socialUrl": "https://jobs.tansun.com.cn/",
+    "status": "VERIFIED"
+  },
+  {
+    "id": "73fc8001-04b5-4f0d-89d2-000000000130",
+    "name": "金融壹账通",
+    "aliases": [
+      "壹账通",
+      "OneConnect"
+    ],
+    "campusUrl": "https://campus.pingan.com/oneconnect",
+    "status": "VERIFIED"
+  },
+  {
+    "id": "73fc8001-04b5-4f0d-89d2-000000000131",
+    "name": "兴业数金",
+    "aliases": [
+      "兴业银行"
+    ],
+    "campusUrl": "https://www.cibfintech.com/opencms/export/cibfintech/campus.html",
+    "status": "VERIFIED"
+  },
+  {
+    "id": "73fc8001-04b5-4f0d-89d2-000000000132",
+    "name": "微盟",
+    "aliases": [
+      "Weimob"
+    ],
+    "campusUrl": "https://job.weimob.com/talent/campus/",
+    "status": "VERIFIED"
+  },
+  {
+    "id": "73fc8001-04b5-4f0d-89d2-000000000133",
+    "name": "e签宝",
+    "aliases": [
+      "eSign"
+    ],
+    "campusUrl": "https://esign.zhiye.com/",
+    "socialUrl": "https://esign.zhiye.com/",
+    "status": "VERIFIED",
+    "atsUrl": "https://esign.zhiye.com/"
+  },
+  {
+    "id": "73fc8001-04b5-4f0d-89d2-000000000134",
+    "name": "交银金科",
+    "aliases": [
+      "交行"
+    ],
+    "campusUrl": "https://job.bankcomm.com/index.do#/school/main",
+    "socialUrl": "https://job.bankcomm.com/index.do#/school/main",
+    "status": "VERIFIED",
+    "internshipUrl": "https://job.bankcomm.com/index.do#/school/main"
+  },
+  {
+    "id": "73fc8001-04b5-4f0d-89d2-000000000135",
+    "name": "中银金科",
+    "aliases": [
+      "中行"
+    ],
+    "campusUrl": "https://fintechboc.com/zxns",
+    "socialUrl": "https://fintechboc.com/zxns",
+    "status": "VERIFIED"
+  },
+  {
+    "id": "73fc8001-04b5-4f0d-89d2-000000000136",
+    "name": "建信金科",
+    "aliases": [
+      "建行"
+    ],
+    "campusUrl": "https://job2.ccb.com/cn/job/announcement.html?annoId=20260903100124717047&isImpAnno=1",
+    "socialUrl": "https://job2.ccb.com/cn/job/announcement.html?annoId=20260903100124717047&isImpAnno=1",
+    "status": "VERIFIED",
+    "internshipUrl": "https://job2.ccb.com/cn/job/announcement.html?annoId=20260903100124717047&isImpAnno=1"
+  },
+  {
+    "id": "73fc8001-04b5-4f0d-89d2-000000000137",
+    "name": "民生科技",
+    "aliases": [
+      "民生"
+    ],
+    "campusUrl": "https://career.cmbc.com.cn/",
+    "socialUrl": "https://career.cmbc.com.cn/",
+    "status": "VERIFIED",
+    "internshipUrl": "https://career.cmbc.com.cn/"
+  },
+  {
+    "id": "73fc8001-04b5-4f0d-89d2-000000000138",
+    "name": "光大科技",
+    "aliases": [
+      "光大"
+    ],
+    "campusUrl": "https://www.ebchinatech.com/ebchinatech/623503/623887/index.html",
+    "socialUrl": "https://www.ebchinatech.com/ebchinatech/623503/623887/index.html",
+    "status": "VERIFIED"
+  },
+  {
+    "id": "73fc8001-04b5-4f0d-89d2-000000000139",
+    "name": "神策",
+    "aliases": [
+      "神策数据",
+      "Sensors Data"
+    ],
+    "campusUrl": "https://www.sensorsdata.cn/about/joinus.html",
+    "socialUrl": "https://www.sensorsdata.cn/about/joinus.html",
+    "status": "VERIFIED"
+  },
+  {
+    "id": "73fc8001-04b5-4f0d-89d2-000000000140",
+    "name": "纷享销客",
+    "aliases": [
+      "fxiaoke"
+    ],
+    "campusUrl": "https://www.fxiaoke.com/crm/about-join/",
+    "socialUrl": "https://www.fxiaoke.com/crm/about-join/",
+    "status": "VERIFIED"
+  },
+  {
+    "id": "73fc8001-04b5-4f0d-89d2-000000000141",
+    "name": "小米",
+    "aliases": [
+      "Xiaomi",
+      "xiaomi",
+      "小米科技"
+    ],
+    "campusUrl": "https://xiaomi.jobs.f.mioffice.cn/internship/position/7687904703179213099/detail",
+    "socialUrl": "https://xiaomi.jobs.f.mioffice.cn/internship/position/7687904703179213099/detail",
+    "status": "VERIFIED",
+    "internshipUrl": "https://xiaomi.jobs.f.mioffice.cn/internship/position/7687904703179213099/detail"
+  },
+  {
+    "id": "73fc8001-04b5-4f0d-89d2-000000000142",
+    "name": "OPPO",
+    "aliases": [
+      "oppo",
+      "欧珀"
+    ],
+    "campusUrl": "https://careers.oppo.com/university/oppo/campus/post?shareId=16042",
+    "status": "VERIFIED",
+    "internshipUrl": "https://careers.oppo.com/university/oppo/campus/post?shareId=16042"
+  },
+  {
+    "id": "73fc8001-04b5-4f0d-89d2-000000000143",
+    "name": "海尔",
+    "aliases": [
+      "卡奥斯",
+      "海尔卡奥斯",
+      "海尔／卡奥斯"
+    ],
+    "campusUrl": "https://maker.haier.net/client/practicemobile/jobdetail/id/10001718",
+    "socialUrl": "https://maker.haier.net/client/practicemobile/jobdetail/id/10001718",
+    "status": "VERIFIED",
+    "internshipUrl": "https://maker.haier.net/client/practicemobile/jobdetail/id/10001718"
+  },
+  {
+    "id": "73fc8001-04b5-4f0d-89d2-000000000144",
+    "name": "蔚来",
+    "aliases": [
+      "NIO",
+      "nio",
+      "蔚来汽车"
+    ],
+    "campusUrl": "https://campus.nio.com",
+    "socialUrl": "https://nio.jobs.feishu.cn",
+    "status": "VERIFIED",
+    "internshipUrl": "https://nio.jobs.feishu.cn/intern/position/7686383659041409321/detail",
+    "atsUrl": "https://nio.jobs.feishu.cn/intern/position/7686383659041409321/detail"
+  },
+  {
+    "id": "73fc8001-04b5-4f0d-89d2-000000000145",
+    "name": "影石",
+    "aliases": [
+      "影石 Insta360",
+      "Insta360",
+      "影石创新"
+    ],
+    "campusUrl": "https://arashivision.jobs.feishu.cn/campus/?keywords=&category=&location=&project=7652669792650037542%2C7617750298077186345&type=&job_hot_flag=&current=1&limit=10&functionCategory=&tag=",
+    "status": "VERIFIED",
+    "atsUrl": "https://arashivision.jobs.feishu.cn/campus/?keywords=&category=&location=&project=7652669792650037542%2C7617750298077186345&type=&job_hot_flag=&current=1&limit=10&functionCategory=&tag=",
+    "internshipUrl": "https://arashivision.jobs.feishu.cn/campus/?keywords=&category=&location=&project=7652669792650037542%2C7617750298077186345&type=&job_hot_flag=&current=1&limit=10&functionCategory=&tag="
+  },
+  {
+    "id": "73fc8001-04b5-4f0d-89d2-000000000146",
+    "name": "华为",
+    "aliases": [
+      "Huawei",
+      "huawei",
+      "海思"
+    ],
+    "campusUrl": "https://www.huaweicloud.com/lab/algorithm/intern_recruitment.html",
+    "socialUrl": "https://www.huaweicloud.com/lab/algorithm/intern_recruitment.html",
+    "status": "VERIFIED",
+    "internshipUrl": "https://www.huaweicloud.com/lab/algorithm/intern_recruitment.html"
+  },
+  {
+    "id": "73fc8001-04b5-4f0d-89d2-000000000147",
+    "name": "联想",
+    "aliases": [
+      "Lenovo",
+      "lenovo"
+    ],
+    "campusUrl": "https://talent.lenovo.com.cn/position?jobTypeName=AI%E5%BC%80%E5%8F%91%E7%B1%BB&projectType=1",
+    "socialUrl": "https://talent.lenovo.com.cn/position?jobTypeName=AI%E5%BC%80%E5%8F%91%E7%B1%BB&projectType=1",
+    "status": "VERIFIED",
+    "internshipUrl": "https://talent.lenovo.com.cn/position?jobTypeName=AI%E5%BC%80%E5%8F%91%E7%B1%BB&projectType=1"
+  },
+  {
+    "id": "73fc8001-04b5-4f0d-89d2-000000000148",
+    "name": "理想",
+    "aliases": [
+      "理想汽车",
+      "Li Auto"
+    ],
+    "campusUrl": "https://li.jobs.feishu.cn/",
+    "socialUrl": "https://li.jobs.feishu.cn/",
+    "status": "VERIFIED",
+    "atsUrl": "https://li.jobs.feishu.cn/",
+    "internshipUrl": "https://li.jobs.feishu.cn/"
+  },
+  {
+    "id": "73fc8001-04b5-4f0d-89d2-000000000149",
+    "name": "小鹏",
+    "aliases": [
+      "小鹏汽车",
+      "XPENG",
+      "xpeng"
+    ],
+    "campusUrl": "https://campus.xiaopeng.com",
+    "status": "VERIFIED",
+    "internshipUrl": "https://xiaopeng.jobs.feishu.cn/campus/",
+    "atsUrl": "https://xiaopeng.jobs.feishu.cn/campus/"
+  },
+  {
+    "id": "73fc8001-04b5-4f0d-89d2-000000000150",
+    "name": "美的",
+    "aliases": [
+      "美的集团",
+      "Midea",
+      "midea"
+    ],
+    "campusUrl": "https://careers.midea.com/schoolOut/post?type=2",
+    "socialUrl": "https://careers.midea.com/schoolOut/post?type=2",
+    "status": "VERIFIED",
+    "internshipUrl": "https://careers.midea.com/schoolOut/post?type=2"
+  },
+  {
+    "id": "73fc8001-04b5-4f0d-89d2-000000000151",
+    "name": "安克创新",
+    "aliases": [
+      "Anker",
+      "anker"
+    ],
+    "campusUrl": "https://career.anker.com.cn/universities/recruitment/",
+    "socialUrl": "https://career.anker.com.cn/universities/recruitment/",
+    "status": "VERIFIED",
+    "internshipUrl": "https://career.anker.com.cn/universities/recruitment/"
+  },
+  {
+    "id": "73fc8001-04b5-4f0d-89d2-000000000152",
+    "name": "传音控股",
+    "aliases": [
+      "传音",
+      "Transsion"
+    ],
+    "campusUrl": "https://transsion.zhiye.com/intern/jobs",
+    "socialUrl": "https://transsion.zhiye.com/intern/jobs",
+    "status": "VERIFIED",
+    "atsUrl": "https://transsion.zhiye.com/intern/jobs",
+    "internshipUrl": "https://transsion.zhiye.com/intern/jobs"
+  },
+  {
+    "id": "73fc8001-04b5-4f0d-89d2-000000000153",
+    "name": "自变量机器人",
+    "aliases": [
+      "自变量"
+    ],
+    "campusUrl": "https://x2-robot.jobs.feishu.cn/912130/position/list",
+    "socialUrl": "https://x2-robot.jobs.feishu.cn/912130/position/list",
+    "status": "VERIFIED",
+    "atsUrl": "https://x2-robot.jobs.feishu.cn/912130/position/list",
+    "internshipUrl": "https://x2-robot.jobs.feishu.cn/912130/position/list"
+  },
+  {
+    "id": "73fc8001-04b5-4f0d-89d2-000000000154",
+    "name": "大疆",
+    "aliases": [
+      "DJI",
+      "dji",
+      "大疆创新"
+    ],
+    "campusUrl": "https://apply.careers.dji.com/social-recruitment/dji/168240?locale=zh-CN",
+    "socialUrl": "https://apply.careers.dji.com/social-recruitment/dji/168240?locale=zh-CN",
+    "status": "VERIFIED",
+    "internshipUrl": "https://apply.careers.dji.com/social-recruitment/dji/168240?locale=zh-CN"
+  },
+  {
+    "id": "73fc8001-04b5-4f0d-89d2-000000000155",
+    "name": "vivo",
+    "aliases": [
+      "维沃"
+    ],
+    "campusUrl": "https://hr-campus.vivo.com/intern/jobs",
+    "status": "VERIFIED",
+    "internshipUrl": "https://hr-campus.vivo.com/intern/jobs"
+  },
+  {
+    "id": "73fc8001-04b5-4f0d-89d2-000000000156",
+    "name": "荣耀",
+    "aliases": [
+      "Honor",
+      "honor"
+    ],
+    "campusUrl": "https://www.honor.com/cn/career/",
+    "socialUrl": "https://www.honor.com/cn/career/",
+    "status": "VERIFIED"
+  },
+  {
+    "id": "73fc8001-04b5-4f0d-89d2-000000000157",
+    "name": "TCL",
+    "aliases": [
+      "TCL科技",
+      "tcl"
+    ],
+    "campusUrl": "https://tcl.hotjob.cn/wt/TCL/web/index/interns",
+    "socialUrl": "https://tcl.hotjob.cn/wt/TCL/web/index/interns",
+    "status": "VERIFIED",
+    "internshipUrl": "https://tcl.hotjob.cn/wt/TCL/web/index/interns",
+    "atsUrl": "https://tcl.hotjob.cn/wt/TCL/web/index/interns"
+  },
+  {
+    "id": "73fc8001-04b5-4f0d-89d2-000000000158",
+    "name": "比亚迪",
+    "aliases": [
+      "BYD",
+      "byd"
+    ],
+    "campusUrl": "https://job.byd.com/portal/mobile/school-home",
+    "socialUrl": "https://job.byd.com/portal/mobile/school-home",
+    "status": "VERIFIED"
+  },
+  {
+    "id": "73fc8001-04b5-4f0d-89d2-000000000159",
+    "name": "石头科技",
+    "aliases": [
+      "Roborock",
+      "石头"
+    ],
+    "campusUrl": "https://mall.roborock.com/introduction/jobs",
+    "socialUrl": "https://mall.roborock.com/introduction/jobs",
+    "status": "VERIFIED"
+  },
+  {
+    "id": "73fc8001-04b5-4f0d-89d2-000000000160",
+    "name": "大华股份",
+    "aliases": [
+      "大华",
+      "Dahua"
+    ],
+    "campusUrl": "https://job.dahuatech.com/",
+    "socialUrl": "https://job.dahuatech.com/",
+    "status": "VERIFIED"
+  },
+  {
+    "id": "73fc8001-04b5-4f0d-89d2-000000000161",
+    "name": "日冕",
+    "aliases": [
+      "RIMBOT",
+      "日冕 RIMBOT"
+    ],
+    "campusUrl": "https://rimbot.chuyihr.com/careers/64c49b32-5624-43fa-a38c-9cb0af354b4e",
+    "socialUrl": "https://rimbot.chuyihr.com/careers/64c49b32-5624-43fa-a38c-9cb0af354b4e",
+    "status": "VERIFIED",
+    "internshipUrl": "https://rimbot.chuyihr.com/careers/64c49b32-5624-43fa-a38c-9cb0af354b4e"
+  },
+  {
+    "id": "73fc8001-04b5-4f0d-89d2-000000000162",
+    "name": "逐际动力",
+    "aliases": [
+      "LimX Dynamics",
+      "LimX"
+    ],
+    "campusUrl": "https://career.limxdynamics.com/",
+    "socialUrl": "https://career.limxdynamics.com/",
+    "status": "VERIFIED",
+    "internshipUrl": "https://career.limxdynamics.com/"
+  },
+  {
+    "id": "73fc8001-04b5-4f0d-89d2-000000000163",
+    "name": "汇川技术",
+    "aliases": [
+      "汇川",
+      "Inovance"
+    ],
+    "campusUrl": "https://inovance.zhiye.com/intern/detail?jobAdId=e481df23-a9b6-4e9d-9abd-0212ee03348f",
+    "socialUrl": "https://inovance.zhiye.com/intern/detail?jobAdId=e481df23-a9b6-4e9d-9abd-0212ee03348f",
+    "status": "VERIFIED",
+    "atsUrl": "https://inovance.zhiye.com/intern/detail?jobAdId=e481df23-a9b6-4e9d-9abd-0212ee03348f",
+    "internshipUrl": "https://inovance.zhiye.com/intern/detail?jobAdId=e481df23-a9b6-4e9d-9abd-0212ee03348f"
+  },
+  {
+    "id": "73fc8001-04b5-4f0d-89d2-000000000164",
+    "name": "千寻智能",
+    "aliases": [
+      "Spirit AI",
+      "千寻"
+    ],
+    "campusUrl": "https://nwd4iy9rd2s.jobs.feishu.cn/campusofSpiritAI",
+    "status": "VERIFIED",
+    "atsUrl": "https://nwd4iy9rd2s.jobs.feishu.cn/campusofSpiritAI",
+    "internshipUrl": "https://nwd4iy9rd2s.jobs.feishu.cn/campusofSpiritAI"
+  },
+  {
+    "id": "73fc8001-04b5-4f0d-89d2-000000000165",
+    "name": "海康威视",
+    "aliases": [
+      "海康",
+      "Hikvision"
+    ],
+    "campusUrl": "https://campushr.hikvision.com/",
+    "status": "VERIFIED",
+    "internshipUrl": "https://campushr.hikvision.com/"
+  },
+  {
+    "id": "73fc8001-04b5-4f0d-89d2-000000000166",
+    "name": "科沃斯",
+    "aliases": [
+      "Ecovacs"
+    ],
+    "campusUrl": "https://hr.ecovacs.cn/",
+    "socialUrl": "https://hr.ecovacs.cn/",
+    "status": "VERIFIED"
+  },
+  {
+    "id": "73fc8001-04b5-4f0d-89d2-000000000167",
+    "name": "宇树",
+    "aliases": [
+      "宇树科技",
+      "Unitree",
+      "unitree"
+    ],
+    "campusUrl": "https://www.unitree.com/cn/position/",
+    "socialUrl": "https://www.unitree.com/cn/position/",
+    "status": "VERIFIED"
+  },
+  {
+    "id": "73fc8001-04b5-4f0d-89d2-000000000168",
+    "name": "星动纪元",
+    "aliases": [
+      "RobotEra"
+    ],
+    "campusUrl": "https://k0fqxcszc9.jobs.feishu.cn/",
+    "socialUrl": "https://k0fqxcszc9.jobs.feishu.cn/",
+    "status": "VERIFIED",
+    "atsUrl": "https://k0fqxcszc9.jobs.feishu.cn/"
+  },
+  {
+    "id": "73fc8001-04b5-4f0d-89d2-000000000169",
+    "name": "松延动力",
+    "aliases": [
+      "松延",
+      "LimX"
+    ],
+    "campusUrl": "https://www.noetixrobotics.com/mobile/recruitment/jobs?type=campus",
+    "status": "VERIFIED",
+    "internshipUrl": "https://www.noetixrobotics.com/mobile/recruitment/jobs?type=campus"
+  },
+  {
+    "id": "73fc8001-04b5-4f0d-89d2-000000000170",
+    "name": "智元",
+    "aliases": [
+      "智元机器人",
+      "Agibot",
+      "agibot"
+    ],
+    "campusUrl": "https://agirobot.jobs.feishu.cn/",
+    "socialUrl": "https://agirobot.jobs.feishu.cn/",
+    "status": "VERIFIED",
+    "atsUrl": "https://agirobot.jobs.feishu.cn/"
+  },
+  {
+    "id": "73fc8001-04b5-4f0d-89d2-000000000171",
+    "name": "优必选",
+    "aliases": [
+      "UBTECH",
+      "ubtech"
+    ],
+    "campusUrl": "https://ubtrobot.zhiye.com/",
+    "socialUrl": "https://ubtrobot.zhiye.com/",
+    "status": "VERIFIED",
+    "atsUrl": "https://ubtrobot.zhiye.com/"
+  },
+  {
+    "id": "73fc8001-04b5-4f0d-89d2-000000000172",
+    "name": "乐聚",
+    "aliases": [
+      "乐聚机器人",
+      "Leju"
+    ],
+    "campusUrl": "https://www.shushuqiuzhi.com/article/191132",
+    "socialUrl": "https://www.shushuqiuzhi.com/article/191132",
+    "status": "VERIFIED"
+  },
+  {
+    "id": "73fc8001-04b5-4f0d-89d2-000000000173",
+    "name": "银河通用",
+    "aliases": [
+      "Galbot",
+      "银河通用机器人"
+    ],
+    "campusUrl": "https://app.mokahr.com/campus-recruitment/yinhetongyong/165930?locale=zh-CN",
+    "status": "VERIFIED",
+    "atsUrl": "https://app.mokahr.com/campus-recruitment/yinhetongyong/165930?locale=zh-CN"
+  },
+  {
+    "id": "73fc8001-04b5-4f0d-89d2-000000000174",
+    "name": "普渡",
+    "aliases": [
+      "普渡机器人",
+      "Pudu"
+    ],
+    "campusUrl": "https://pudutech.zhiye.com/",
+    "socialUrl": "https://pudutech.zhiye.com/",
+    "status": "VERIFIED",
+    "atsUrl": "https://pudutech.zhiye.com/"
+  },
+  {
+    "id": "73fc8001-04b5-4f0d-89d2-000000000175",
+    "name": "云深处",
+    "aliases": [
+      "云深处科技",
+      "DeepRobotics"
+    ],
+    "campusUrl": "https://app135149.eapps.dingtalkcloud.com/campus-recruitment/yunshenchu/",
+    "status": "VERIFIED"
+  },
+  {
+    "id": "73fc8001-04b5-4f0d-89d2-000000000176",
+    "name": "长安",
+    "aliases": [
+      "长安汽车",
+      "Changan"
+    ],
+    "campusUrl": "https://changan.zhiye.com/",
+    "socialUrl": "https://changan.zhiye.com/",
+    "status": "VERIFIED",
+    "atsUrl": "https://changan.zhiye.com/"
+  },
+  {
+    "id": "73fc8001-04b5-4f0d-89d2-000000000177",
+    "name": "吉利",
+    "aliases": [
+      "吉利汽车",
+      "Geely",
+      "geely"
+    ],
+    "campusUrl": "https://www.geelyautogroup.com/recruitment",
+    "socialUrl": "https://www.geelyautogroup.com/recruitment",
+    "status": "VERIFIED"
+  },
+  {
+    "id": "73fc8001-04b5-4f0d-89d2-000000000178",
+    "name": "上汽",
+    "aliases": [
+      "上汽集团",
+      "SAIC"
+    ],
+    "campusUrl": "https://saic-recruit.saicmotor.com/",
+    "socialUrl": "https://saic-recruit.saicmotor.com/",
+    "status": "VERIFIED"
+  },
+  {
+    "id": "73fc8001-04b5-4f0d-89d2-000000000179",
+    "name": "广汽",
+    "aliases": [
+      "广汽集团",
+      "GAC"
+    ],
+    "campusUrl": "https://www.gacgroup.com/cn/talent",
+    "socialUrl": "https://www.gacgroup.com/cn/talent",
+    "status": "VERIFIED"
+  },
+  {
+    "id": "73fc8001-04b5-4f0d-89d2-000000000180",
+    "name": "奇瑞",
+    "aliases": [
+      "奇瑞汽车",
+      "Chery"
+    ],
+    "campusUrl": "https://chery1.zhiye.com/",
+    "socialUrl": "https://chery1.zhiye.com/",
+    "status": "VERIFIED",
+    "atsUrl": "https://chery1.zhiye.com/"
+  },
+  {
+    "id": "73fc8001-04b5-4f0d-89d2-000000000181",
+    "name": "零跑",
+    "aliases": [
+      "零跑汽车",
+      "Leapmotor"
+    ],
+    "campusUrl": "https://leapmotor.zhiye.com/",
+    "socialUrl": "https://leapmotor.zhiye.com/",
+    "status": "VERIFIED",
+    "atsUrl": "https://leapmotor.zhiye.com/"
+  },
+  {
+    "id": "73fc8001-04b5-4f0d-89d2-000000000182",
+    "name": "迈瑞",
+    "aliases": [
+      "迈瑞医疗",
+      "Mindray"
+    ],
+    "campusUrl": "https://mindray.zhiye.com/",
+    "socialUrl": "https://mindray.zhiye.com/",
+    "status": "VERIFIED",
+    "atsUrl": "https://mindray.zhiye.com/"
+  },
+  {
+    "id": "73fc8001-04b5-4f0d-89d2-000000000183",
+    "name": "联影",
+    "aliases": [
+      "联影医疗",
+      "United Imaging"
+    ],
+    "campusUrl": "https://global.united-imaging.com/zh-cn/careers",
+    "socialUrl": "https://global.united-imaging.com/zh-cn/careers",
+    "status": "VERIFIED"
+  },
+  {
+    "id": "73fc8001-04b5-4f0d-89d2-000000000184",
+    "name": "微创",
+    "aliases": [
+      "微创医疗",
+      "MicroPort"
+    ],
+    "campusUrl": "https://www.microport.com.cn/join/index.html",
+    "socialUrl": "https://www.microport.com.cn/join/index.html",
+    "status": "VERIFIED"
+  },
+  {
+    "id": "73fc8001-04b5-4f0d-89d2-000000000185",
+    "name": "中兴通讯",
+    "aliases": [
+      "ZTE",
+      "zte",
+      "中兴"
+    ],
+    "campusUrl": "https://job.zte.com.cn/cn/",
+    "socialUrl": "https://job.zte.com.cn/cn/",
+    "status": "VERIFIED"
+  },
+  {
+    "id": "73fc8001-04b5-4f0d-89d2-000000000186",
+    "name": "宁德时代",
+    "aliases": [
+      "CATL",
+      "catl"
+    ],
+    "campusUrl": "https://talent.catl.com/social-recruitment/catlhr/96144/",
+    "socialUrl": "https://talent.catl.com/social-recruitment/catlhr/96144/",
+    "status": "VERIFIED"
+  },
+  {
+    "id": "73fc8001-04b5-4f0d-89d2-000000000187",
+    "name": "立讯精密",
+    "aliases": [
+      "立讯",
+      "Luxshare"
+    ],
+    "campusUrl": "https://www.luxshare-ict.com/careers.html",
+    "socialUrl": "https://www.luxshare-ict.com/careers.html",
+    "status": "VERIFIED"
+  },
+  {
+    "id": "73fc8001-04b5-4f0d-89d2-000000000188",
+    "name": "歌尔股份",
+    "aliases": [
+      "歌尔",
+      "Goertek"
+    ],
+    "campusUrl": "https://www.goertek.com/join/advertises.html",
+    "socialUrl": "https://www.goertek.com/join/advertises.html",
+    "status": "VERIFIED"
+  },
+  {
+    "id": "73fc8001-04b5-4f0d-89d2-000000000189",
+    "name": "埃斯顿",
+    "aliases": [
+      "Estun",
+      "南京埃斯顿"
+    ],
+    "campusUrl": "https://estun1.zhiye.com/",
+    "socialUrl": "https://estun1.zhiye.com/",
+    "status": "VERIFIED",
+    "atsUrl": "https://estun1.zhiye.com/"
+  },
+  {
+    "id": "73fc8001-04b5-4f0d-89d2-000000000190",
+    "name": "雷鸟",
+    "aliases": [
+      "雷鸟创新",
+      "RayNeo"
+    ],
+    "campusUrl": "https://leiniao-ibg.jobs.feishu.cn/",
+    "socialUrl": "https://leiniao-ibg.jobs.feishu.cn/",
+    "status": "VERIFIED",
+    "atsUrl": "https://leiniao-ibg.jobs.feishu.cn/"
+  },
+  {
+    "id": "73fc8001-04b5-4f0d-89d2-000000000191",
+    "name": "韶音",
+    "aliases": [
+      "韶音科技",
+      "Shokz"
+    ],
+    "campusUrl": "https://campus.shokz.com.cn/",
+    "status": "VERIFIED"
+  },
+  {
+    "id": "73fc8001-04b5-4f0d-89d2-000000000192",
+    "name": "绿联",
+    "aliases": [
+      "绿联科技",
+      "UGREEN",
+      "ugreen"
+    ],
+    "campusUrl": "https://careers.lulian.cn/",
+    "socialUrl": "https://careers.lulian.cn/",
+    "status": "VERIFIED"
+  },
+  {
+    "id": "73fc8001-04b5-4f0d-89d2-000000000193",
+    "name": "萤石",
+    "aliases": [
+      "萤石网络",
+      "EZVIZ"
+    ],
+    "campusUrl": "https://job.ezviz.com/",
+    "socialUrl": "https://job.ezviz.com/",
+    "status": "VERIFIED"
+  },
+  {
+    "id": "73fc8001-04b5-4f0d-89d2-000000000194",
+    "name": "众擎",
+    "aliases": [
+      "众擎机器人",
+      "SEngine"
+    ],
+    "campusUrl": "https://dx3a2bminsq.jobs.feishu.cn/934647/m/position/7680493371672774953/detail",
+    "socialUrl": "https://dx3a2bminsq.jobs.feishu.cn/934647/m/position/7680493371672774953/detail",
+    "status": "VERIFIED",
+    "atsUrl": "https://dx3a2bminsq.jobs.feishu.cn/934647/m/position/7680493371672774953/detail",
+    "internshipUrl": "https://dx3a2bminsq.jobs.feishu.cn/934647/m/position/7680493371672774953/detail"
+  },
+  {
+    "id": "73fc8001-04b5-4f0d-89d2-000000000195",
+    "name": "地瓜",
+    "aliases": [
+      "地瓜机器人",
+      "D-Robotics"
+    ],
+    "campusUrl": "https://wecruit.hotjob.cn/SU62d915040dcad43c775ec12c/mc/position/intern?acotycoCode=osfuow&isLimitShowPostScope=1&recruitType=12",
+    "socialUrl": "https://wecruit.hotjob.cn/SU62d915040dcad43c775ec12c/mc/position/intern?acotycoCode=osfuow&isLimitShowPostScope=1&recruitType=12",
+    "status": "VERIFIED",
+    "internshipUrl": "https://wecruit.hotjob.cn/SU62d915040dcad43c775ec12c/mc/position/intern?acotycoCode=osfuow&isLimitShowPostScope=1&recruitType=12",
+    "atsUrl": "https://wecruit.hotjob.cn/SU62d915040dcad43c775ec12c/mc/position/intern?acotycoCode=osfuow&isLimitShowPostScope=1&recruitType=12"
+  },
+  {
+    "id": "73fc8001-04b5-4f0d-89d2-000000000196",
+    "name": "傅利叶",
+    "aliases": [
+      "傅利叶智能",
+      "FFT",
+      "Fourier"
+    ],
+    "campusUrl": "https://app.mokahr.com/campus-recruitment/fftai/147078?locale=zh-CN",
+    "status": "VERIFIED",
+    "atsUrl": "https://app.mokahr.com/campus-recruitment/fftai/147078?locale=zh-CN"
+  },
+  {
+    "id": "73fc8001-04b5-4f0d-89d2-000000000197",
+    "name": "追觅",
+    "aliases": [
+      "追觅科技",
+      "Dreame",
+      "dreame"
+    ],
+    "campusUrl": "https://dreame.zhiye.com",
+    "socialUrl": "https://dreame.zhiye.com/",
+    "status": "VERIFIED",
+    "internshipUrl": "https://dreame.zhiye.com/intern/jobs",
+    "atsUrl": "https://dreame.zhiye.com"
+  },
+  {
+    "id": "73fc8001-04b5-4f0d-89d2-000000000198",
+    "name": "星海图",
+    "aliases": [
+      "Galaxea"
+    ],
+    "campusUrl": "https://galaxea.zhiye.com/intern/jobs",
+    "socialUrl": "https://galaxea.zhiye.com/intern/jobs",
+    "status": "VERIFIED",
+    "atsUrl": "https://galaxea.zhiye.com/intern/jobs",
+    "internshipUrl": "https://galaxea.zhiye.com/intern/jobs"
+  },
+  {
+    "id": "73fc8001-04b5-4f0d-89d2-000000000199",
+    "name": "中控技术",
+    "aliases": [
+      "中控",
+      "Supcon"
+    ],
+    "campusUrl": "https://app.mokahr.com/campus-recruitment/supcon/172631?locale=zh-CN",
+    "status": "VERIFIED",
+    "atsUrl": "https://app.mokahr.com/campus-recruitment/supcon/172631?locale=zh-CN"
+  },
+  {
+    "id": "73fc8001-04b5-4f0d-89d2-000000000200",
+    "name": "傅里叶半导体",
+    "aliases": [
+      "傅里叶"
+    ],
+    "campusUrl": "https://www.foursemi.com/join_us.html",
+    "socialUrl": "https://www.foursemi.com/join_us.html",
+    "status": "VERIFIED"
+  }
+]

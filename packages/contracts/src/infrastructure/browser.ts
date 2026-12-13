@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { applicationUrlSchema } from '../career/sources.js';
 import { base, id } from '../foundations/common.js';
+import type { CompanyStorePort } from './store.js';
 
 /**
  * 原始网页搜索/抓取到的候选岗位数据契约
@@ -272,5 +273,9 @@ export type WebSearchOutput = z.infer<typeof webSearchOutputSchema>;
 /**
  * webSearch 唯一函数签名契约 (方便 Tool Registry 与 Agent 工具调用直接接通，零别名)
  */
-export type webSearch = (input: WebSearchInput) => Promise<WebSearchOutput>;
+export interface WebSearchOptions {
+  companyStore?: CompanyStorePort;
+}
+
+export type webSearch = (input: WebSearchInput, options?: WebSearchOptions) => Promise<WebSearchOutput>;
 

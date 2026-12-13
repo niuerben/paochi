@@ -1,0 +1,117 @@
+import { describe, expect, it } from 'vitest';
+import {
+  MISTY_SKY_THEME_TOKENS,
+  agentDockStateSchema,
+  agentDrawerStateSchema,
+  autopilotConfigSchema,
+  batchQueueActionSchema,
+  batchQueueStateSchema,
+  dragPayloadSchema,
+  dropTargetSchema,
+  mistySkyThemeTokensSchema,
+  webNavTabSchema,
+  webSettingsSchema,
+  webWorkbenchStateSchema,
+} from '@paochi/contracts';
+
+describe('Web workbench contracts', () => {
+  it('validates Misty Sky theme tokens', () => {
+    const parsed = mistySkyThemeTokensSchema.parse(MISTY_SKY_THEME_TOKENS);
+    expect(parsed.canvasBg).toBe('#F5F8FA');
+    expect(parsed.leftPaneBg).toBe('#ECF1F6');
+    expect(parsed.detailPaneBg).toBe('#FFFFFF');
+    expect(parsed.accentColor).toBe('#5B82B8');
+    expect(parsed.pillBg).toBe('#EBF3FC');
+    expect(parsed.topBarHeightPx).toBe(48);
+    expect(parsed.leftPaneWidthPx).toBe(300);
+    expect(parsed.agentFabSizePx).toBe(44);
+    expect(parsed.agentDefaultWidthPx).toBe(380);
+  });
+
+  it('defaults Agent floating drawer to collapsed state', () => {
+    const state = agentDrawerStateSchema.parse({});
+    expect(state.expanded).toBe(false);
+    expect(state.widthPx).toBe(380);
+    expect(state.mode).toBe('chat');
+    expect(state.attachedJobIds).toEqual([]);
+  });
+
+  it('validates drag payload and drop targets for drag-to-apply and Agent analysis', () => {
+    const jobId1 = '11111111-1111-4111-8111-111111111111';
+    const jobId2 = '22222222-2222-4222-8222-222222222222';
+    const payload = dragPayloadSchema.parse({
+      sourceTab: webNavTabSchema.parse('library'),
+      jobIds: [jobId1, jobId2],
+    });
+    expect(payload.jobIds).toHaveLength(2);
+    expect(dropTargetSchema.parse('basket')).toBe('basket');
+    expect(dropTargetSchema.parse('agent_drawer')).toBe('agent_drawer');
+    expect(dropTargetSchema.parse('detail_pane')).toBe('detail_pane');
+  });
+
+  it('validates batch queue state and actions', () => {
+    const queue = batchQueueStateSchema.parse({
+      selectedJobIds: ['11111111-1111-4111-8111-111111111111'],
+      queuedJobIds: ['11111111-1111-4111-8111-111111111111'],
+      sending: false,
+    });
+    expect(queue.selectedJobIds).toHaveLength(1);
+    expect(batchQueueActionSchema.options).toEqual([
+      'batch_apply',
+      'agent_screen',
+      'archive',
+      'clear',
+    ]);
+  });
+
+  it('merges delivery rules and AI configuration under settings', () => {
+    const settings = webSettingsSchema.parse({
+      activeSection: 'ai',
+      open: true,
+      delivery: {
+        defaultResumeName: '后端开发_定制版',
+        batchIntervalMs: 3000,
+        confirmBeforeDirectApply: true,
+      },
+      ai: {
+        modelConfig: {
+          key: 'sk-test-key',
+          model: 'gpt-4o-mini',
+          baseUrl: 'https://api.openai.com/v1',
+        },
+        greetingTemplate: '您好，我对贵司岗位很感兴趣',
+        selectionActions: ['匹配度', '拆解要求'],
+      },
+    });
+    expect(settings.activeSection).toBe('ai');
+    expect(settings.ai.modelConfig?.model).toBe('gpt-4o-mini');
+    expect(settings.delivery.batchIntervalMs).toBe(3000);
+  });
+
+  it('defaults Agent bottom dock to collapsed state and chat view', () => {
+    const dock = agentDockStateSchema.parse({});
+    expect(dock.snap).toBe('collapsed');
+    expect(dock.activeView).toBe('chat');
+    expect(dock.heightPx).toBe(340);
+
+    const autopilot = autopilotConfigSchema.parse({});
+    expect(autopilot.enabled).toBe(true);
+    expect(autopilot.scheduledSearch).toBe(true);
+  });
+
+  it('validates complete web workbench state', () => {
+    const workbench = webWorkbenchStateSchema.parse({
+      activeTab: 'direct',
+      activeJobId: null,
+      agentDrawer: {},
+      batchQueue: {},
+      settings: {
+        delivery: {},
+        ai: {},
+      },
+    });
+    expect(workbench.activeTab).toBe('direct');
+    expect(workbench.agentDrawer.expanded).toBe(false);
+    expect(workbench.settings.activeSection).toBe('delivery');
+  });
+});

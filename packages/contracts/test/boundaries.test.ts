@@ -221,14 +221,14 @@ describe('concrete API output contracts', () => {
 
 describe('tool failure contracts', () => {
   it('accepts a raw successful DTO or a typed failure, without adding the HTTP envelope', () => {
-    const schema = toolResultSchema('save_draft');
-    expect(schema.safeParse({ id: crypto.randomUUID(), version: 1 }).success).toBe(true);
+    const schema = toolResultSchema('create_task');
+    expect(schema.safeParse({ taskId: crypto.randomUUID(), type: 'SEARCH_JOB', status: 'QUEUED' }).success).toBe(true);
     expect(
       schema.safeParse({ ok: false, error: { code: 'INVALID_INPUT', message: 'bad args' } })
         .success,
     ).toBe(true);
     expect(
-      schema.safeParse({ ok: true, data: { id: crypto.randomUUID(), version: 1 } }).success,
+      schema.safeParse({ ok: true, data: { taskId: crypto.randomUUID(), type: 'SEARCH_JOB', status: 'QUEUED' } }).success,
     ).toBe(false);
     expect(
       toolFailureSchema.safeParse({ ok: false, error: { code: '', message: 'bad args' } }).success,

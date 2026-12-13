@@ -42,6 +42,7 @@ describe('AgentRuntime: 运行时执行中枢测试集', () => {
     return taskSchema.parse({
       ...meta(),
       sessionId: baseSession.id,
+      type: 'MAIN',
       subject: { kind: 'conversation', id: crypto.randomUUID(), version: 0 },
       reason: '岗位机会评估',
       payload: {},
@@ -59,7 +60,6 @@ describe('AgentRuntime: 运行时执行中枢测试集', () => {
       taskId,
       sessionId: baseSession.id,
       generation: 1,
-      status: 'RUNNING',
       modelCalls: 0,
       toolCalls: 0,
       ...overrides,
@@ -148,7 +148,7 @@ describe('AgentRuntime: 运行时执行中枢测试集', () => {
 
     expect(claimResult.task.status).toBe('RUNNING');
     expect(claimResult.run.id).toBeDefined();
-    expect(claimResult.run.status).toBe('RUNNING');
+    expect('status' in claimResult.run).toBe(false);
     expect(claimResult.run.taskId).toBe(queuedTask.id);
     expect(claimResult.task.generation).toBe(2);
     expect(claimResult.run.generation).toBe(2);
@@ -327,7 +327,7 @@ describe('AgentRuntime: 运行时执行中枢测试集', () => {
         tool_calls: [
           {
             id: 'call-interaction-1',
-            name: 'present_interaction',
+            name: 'wait_for_input',
             arguments: JSON.stringify({ formType: 'CONFIRM_SALARY' }),
           },
         ],
@@ -335,7 +335,7 @@ describe('AgentRuntime: 运行时执行中枢测试集', () => {
     };
 
     const toolsStub: ToolRegistryPort = {
-      getDefinitions: () => [{ name: 'present_interaction' }],
+      getDefinitions: () => [{ name: 'wait_for_input' }],
       execute: async () => ({ suspended: true, phase: 'WAITING_INPUT' }),
       registryTool: () => {},
     };

@@ -23,6 +23,46 @@ class InMemoryRuntimeStore implements RuntimeStorePort {
     this.tasks.set(task.id, task);
   }
 
+  async createTask(input: {
+    sessionId: string;
+    type: 'MAIN' | 'SEARCH_JOB' | 'RECOMMEND_JOB';
+    reason: string;
+    payload?: Record<string, unknown>;
+    dedupeKey?: string;
+  }): Promise<Task> {
+    const now = new Date().toISOString();
+    const task: Task = {
+      id: crypto.randomUUID(),
+      version: 1,
+      createdAt: now,
+      updatedAt: now,
+      sessionId: input.sessionId,
+      type: input.type,
+      subject: { kind: 'conversation', id: input.sessionId, version: 1 },
+      reason: input.reason,
+      payload: input.payload ?? {},
+      dedupeKey: input.dedupeKey ?? crypto.randomUUID(),
+      status: 'QUEUED',
+      generation: 0,
+      attempts: 0,
+    };
+    this.tasks.set(task.id, task);
+    return task;
+  }
+
+  async claimNextTask(types: ('MAIN' | 'SEARCH_JOB' | 'RECOMMEND_JOB')[], leaseDurationMs: number): Promise<{ task: Task; run: Run } | null> {
+    for (const task of this.tasks.values()) {
+      if (types.includes(task.type) && task.status === 'QUEUED') {
+        return this.claimTask(task.id, leaseDurationMs);
+      }
+    }
+    return null;
+  }
+
+  async getQueueDepth(): Promise<number> {
+    return [...this.tasks.values()].filter((t) => t.status === 'QUEUED').length;
+  }
+
   async claimTask(taskId: string, leaseDurationMs: number): Promise<{ task: Task; run: Run }> {
     let task = this.tasks.get(taskId);
     const now = new Date().toISOString();
@@ -53,7 +93,6 @@ class InMemoryRuntimeStore implements RuntimeStorePort {
       taskId: task.id,
       sessionId: task.sessionId,
       generation: nextGeneration,
-      status: 'RUNNING',
       modelCalls: 0,
       toolCalls: 0,
     };
@@ -132,7 +171,7 @@ class InMemoryRuntimeStore implements RuntimeStorePort {
       if (options?.error) task.error = options.error;
     }
     if (run) {
-      run.status = status === 'QUEUED' ? 'INTERRUPTED' : (status as Run['status']);
+      
       run.finishedAt = now;
       run.updatedAt = now;
       if (options?.runUpdates) {
@@ -181,6 +220,7 @@ describe('SearchAgent: vivo 校招真实大模型端到端搜索与导出实弹�
         createdAt: now,
         updatedAt: now,
         sessionId: crypto.randomUUID(),
+        type: 'SEARCH_JOB',
         subject: { kind: 'conversation', id: crypto.randomUUID(), version: 0 },
         reason: 'vivo Agent 实习岗位检索与导出',
         payload: {

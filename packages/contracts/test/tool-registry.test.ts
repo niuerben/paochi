@@ -13,6 +13,7 @@ describe('ToolRegistry: registryToolInputSchema 严格入参设防测试集', ()
     createdAt: new Date().toISOString(),
     updatedAt: new Date().toISOString(),
     sessionId: crypto.randomUUID(),
+    type: 'MAIN' as const,
     subject: { kind: 'conversation' as const, id: crypto.randomUUID(), version: 0 },
     reason: '测试任务',
     payload: {},

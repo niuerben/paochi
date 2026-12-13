@@ -6,9 +6,9 @@ import type { Task, Run, RuntimeStorePort, ModelPort } from '@paochi/contracts';
 function fixture(callModel: ModelPort['callModel'], maxRunDurationMs = 1000) {
   const at = new Date().toISOString();
   const meta = () => ({ id: randomUUID(), version: 1, createdAt: at, updatedAt: at });
-  const task: Task = { ...meta(), sessionId: randomUUID(), subject: { kind: 'conversation', id: randomUUID(), version: 0 },
+  const task: Task = { ...meta(), sessionId: randomUUID(), type: 'MAIN', subject: { kind: 'conversation', id: randomUUID(), version: 0 },
     reason: 'test', payload: {}, dedupeKey: 'test', status: 'RUNNING', generation: 1, attempts: 1 };
-  const run: Run = { ...meta(), taskId: task.id, sessionId: task.sessionId, generation: 1, status: 'RUNNING', modelCalls: 0, toolCalls: 0 };
+  const run: Run = { ...meta(), taskId: task.id, sessionId: task.sessionId, generation: 1, modelCalls: 0, toolCalls: 0 };
   const store = { getRun: async () => run, getTask: async () => task, getLatestCheckpoint: async () => undefined,
     renewLease: vi.fn(async () => {}), saveCheckpoint: vi.fn(async () => {}), commitTask: vi.fn(async () => {}) };
   const agent = new AgentRuntime({ store: store as unknown as RuntimeStorePort, model: { callModel },

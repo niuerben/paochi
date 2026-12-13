@@ -10,8 +10,12 @@
   "scripts": {
     "dev": "node scripts/dev.mjs",
     "start": "node --env-file-if-exists=.env dist/server.cjs",
+    "start:schedulers": "node --env-file-if-exists=.env --import tsx apps/server/src/scheduler-process.ts",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
+    "test:unit": "vitest run packages/*/test/**/*.test.ts apps/*/test/**/*.test.ts",
+    "test:integration": "vitest run tests/integration tests/architecture",
+    "test:e2e": "vitest run tests/e2e",
     "test:smoke": "vitest run --config vitest.smoke.config.ts --reporter=verbose",
     "build": "node scripts/build.mjs",
     "desktop": "electron .",

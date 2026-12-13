@@ -5,6 +5,7 @@ export default defineConfig({
   resolve: {
     alias: {
       '@paochi/contracts': resolve(import.meta.dirname, 'packages/contracts/src/index.ts'),
+      '@paochi/sdk': resolve(import.meta.dirname, 'packages/sdk/src/index.ts'),
     },
   },
   test: {

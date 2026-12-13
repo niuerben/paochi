@@ -1,9 +1,9 @@
 import { z } from 'zod';
 import { date, id, subject } from '../foundations/common.js';
-import { profileEntrySchema, offerSchema } from '../career/index.js';
+import { offerSchema, recommendationSchema } from '../career/index.js';
 import { schemas } from '../foundations/registry.js';
-export const importProfileInput = z.object({ text: z.string().trim().min(1).max(30000) });
-export const confirmProfileInput = z.object({ entries: z.array(profileEntrySchema).max(100) });
+export const updatePreferenceInput = z.object({ promptText: z.string().trim().min(1).max(10000) });
+export const updateResumeInput = z.object({ content: z.string().trim().min(1).max(30000) });
 export const importJobInput = z.object({
   title: z.string().trim().min(1).max(200),
   company: z.string().max(200),
@@ -11,6 +11,47 @@ export const importJobInput = z.object({
   url: z.string().url().optional(),
   location: z.string().optional(),
   salary: z.string().optional(),
+  status: z.enum(['OPEN', 'CLOSED']).optional(),
+});
+export const jobsPageSchema = z.object({
+  items: z.array(schemas.job),
+  total: z.number().int().nonnegative(),
+  openCount: z.number().int().nonnegative(),
+  closedCount: z.number().int().nonnegative(),
+});
+export const cruiseSettingsSchema = z.object({
+  quietModeEnabled: z.boolean(),
+  quietStart: z.number().int().min(0).max(23),
+  quietEnd: z.number().int().min(0).max(23),
+  enabled: z.boolean(),
+  scheduledSearch: z.boolean(),
+  autoFilterLowMatch: z.boolean(),
+  prebuildResume: z.boolean(),
+  autoFollowUp: z.boolean(),
+});
+export const cruiseSettingsUpdateInput = cruiseSettingsSchema.partial();
+export const cruiseTriggerInput = z.object({
+  reason: z.string().max(200).optional(),
+});
+export const cruiseTriggerOutput = z.object({
+  pushedCount: z.number().int().nonnegative(),
+  skippedCompanies: z.array(z.string()),
+  deferredQuietMode: z.boolean().optional(),
+  locked: z.boolean().optional(),
+});
+export const dislikeInput = z.object({
+  jobIds: z.array(z.string().min(1)).min(1),
+  reason: z.string().max(500).optional(),
+});
+export const dislikeOutput = z.object({
+  dismissedCount: z.number().int().nonnegative(),
+  pendingSignals: z.number().int().nonnegative(),
+  threshold: z.number().int().positive(),
+  rewritten: z.boolean(),
+  preference: schemas.preference,
+});
+export const recommendationItemSchema = recommendationSchema.extend({
+  job: schemas.job.optional(),
 });
 export const messageInput = z.object({
   text: z.string().trim().min(1).max(10000),
@@ -27,7 +68,8 @@ export const followUpInput = z.object({
   evidence: z.string().trim().min(1).max(10000),
 });
 export const stateSchema = z.object({
-  profile: schemas.profile,
+  preference: schemas.preference,
+  resume: schemas.resume,
   jobs: z.array(schemas.job),
   opportunities: z.array(schemas.opportunity),
   preparations: z.array(schemas.preparation),
@@ -44,7 +86,6 @@ export const stateSchema = z.object({
   policy: schemas.policy,
   triggers: z.array(schemas.triggerRule),
   sources: z.array(schemas.source),
-  proposals: z.array(schemas.proposal),
   usage: z.array(schemas.usage),
   modelConfigured: z.boolean(),
   modelReady: z.boolean().optional(),
@@ -59,6 +100,7 @@ export const modelConfigurationInput = z.object({
     .url()
     .max(1000)
     .refine((value) => ['http:', 'https:'].includes(new URL(value).protocol)),
+  protocol: z.enum(['Response', 'Chat-Completetions', 'Anthropic Messeages']).optional(),
 });
 export type ModelConfiguration = z.infer<typeof modelConfigurationInput>;
 
@@ -72,6 +114,19 @@ export const pairInput = z.object({
 export const deviceConnectionOutput = z.object({ token: z.string().min(1), deviceId: id });
 export const pairCodeOutput = z.object({ code: z.string().regex(/^\d{6}$/), expiresAt: date });
 export const deliveryAcknowledgeInput = z.object({ sent: z.boolean() });
+
+export const authCredentialsInput = z.object({
+  username: z.string().trim().min(2).max(50),
+  password: z.string().min(6).max(128),
+});
+export type AuthCredentialsInput = z.infer<typeof authCredentialsInput>;
+
+export const authUserSchema = z.object({
+  id,
+  username: z.string().min(2).max(50),
+  createdAt: date,
+});
+export type AuthUser = z.infer<typeof authUserSchema>;
 
 
 
@@ -126,8 +181,8 @@ export const interactionRespondOutput = z.union([
   schemas.card,
   schemas.application,
   schemas.offer,
-  schemas.profile,
-  schemas.proposal,
+  schemas.preference,
+  schemas.resume,
   schemas.task,
   z.object({ dismissed: z.literal(true) }),
 ]);
@@ -147,8 +202,8 @@ export const interactionOutputs = {
   cancel_preparation: schemas.preparation,
   confirm_applied: schemas.application,
   confirm_follow_up: schemas.application,
-  confirm_proposal: schemas.profile,
-  reject_proposal: schemas.proposal,
+  confirm_proposal: schemas.preference,
+  reject_proposal: schemas.preference,
   offer_like: schemas.offer,
   offer_dislike: schemas.offer,
   offer_mixed: schemas.offer,
@@ -178,10 +233,15 @@ export const apiOutputs = {
     modelReady: z.boolean().optional(),
     modelError: z.string().optional(),
   }),
+  'GET auth/me': z.object({ user: authUserSchema.nullable() }),
+  'POST auth/register': z.object({ user: authUserSchema }),
+  'POST auth/login': z.object({ user: authUserSchema }),
+  'POST auth/logout': z.object({ loggedOut: z.literal(true) }),
   'GET system/state': stateSchema,
   'GET sync': z.array(syncEventOutput),
   'GET devices': z.array(publicDeviceSchema),
-  'GET profile': schemas.profile,
+  'GET preference': schemas.preference,
+  'GET resume': schemas.resume,
   'POST devices/bootstrap': deviceConnectionOutput,
   'POST devices/pair': deviceConnectionOutput,
   'POST devices/pair-code': pairCodeOutput,
@@ -195,8 +255,8 @@ export const apiOutputs = {
     modelError: z.string().optional(),
   }),
   'POST system/backup': z.object({ path: z.string().min(1) }),
-  'POST profile/import': schemas.task,
-  'POST profile/confirm': schemas.profile,
+  'POST preference/update': schemas.preference,
+  'POST resume/update': schemas.resume,
   'POST jobs/import': schemas.job,
   'POST opportunities/:id/feedback': z.union([schemas.opportunity, schemas.preparation]),
   'POST opportunities/:id/prepare': schemas.preparation,
@@ -208,7 +268,6 @@ export const apiOutputs = {
   'POST sessions/messages': schemas.task,
   'POST tasks/:id/cancel': schemas.task,
   'POST tasks/:id/retry': schemas.task,
-  'POST profile/proposals/:id/undo': schemas.profile,
   'POST opportunities/feedback/:id/undo': schemas.feedback,
   'POST notifications/policy': schemas.policy,
   'POST notifications/:id/read': schemas.notification,
@@ -221,8 +280,13 @@ export const apiOutputs = {
     z.object({ notification: schemas.notification, delivery: schemas.delivery }),
   ),
   'POST notifications/deliveries/:id': schemas.delivery,
-  'GET jobs': z.array(schemas.job),
+  'GET jobs': jobsPageSchema,
   'GET jobs/:id': schemas.job,
+  'GET recommendations': z.array(recommendationItemSchema),
+  'POST recommendations/dislike': dislikeOutput,
+  'GET cruise/settings': cruiseSettingsSchema,
+  'POST cruise/settings': cruiseSettingsSchema,
+  'POST cruise/trigger': cruiseTriggerOutput,
   'GET opportunities': z.array(schemas.opportunity),
   'GET opportunities/:id': schemas.opportunity,
   'GET preparations': z.array(schemas.preparation),

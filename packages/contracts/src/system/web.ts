@@ -1,0 +1,131 @@
+import { z } from 'zod';
+import { id } from '../foundations/common.js';
+import { modelConfigurationInput } from './api.js';
+
+export const mistySkyThemeTokensSchema = z.object({
+  canvasBg: z.literal('#F5F8FA'),
+  leftPaneBg: z.literal('#ECF1F6'),
+  detailPaneBg: z.literal('#FFFFFF'),
+  floatingPanelBg: z.literal('rgba(242, 246, 250, 0.92)'),
+  dividerColor: z.literal('#E2E8F0'),
+  textPrimary: z.literal('#334155'),
+  accentColor: z.literal('#5B82B8'),
+  pillBg: z.literal('#EBF3FC'),
+  topBarHeightPx: z.literal(48),
+  leftPaneWidthPx: z.literal(300),
+  agentFabSizePx: z.literal(44),
+  agentDefaultWidthPx: z.literal(380),
+});
+
+export type MistySkyThemeTokens = z.infer<typeof mistySkyThemeTokensSchema>;
+
+export const MISTY_SKY_THEME_TOKENS: MistySkyThemeTokens = {
+  canvasBg: '#F5F8FA',
+  leftPaneBg: '#ECF1F6',
+  detailPaneBg: '#FFFFFF',
+  floatingPanelBg: 'rgba(242, 246, 250, 0.92)',
+  dividerColor: '#E2E8F0',
+  textPrimary: '#334155',
+  accentColor: '#5B82B8',
+  pillBg: '#EBF3FC',
+  topBarHeightPx: 48,
+  leftPaneWidthPx: 300,
+  agentFabSizePx: 44,
+  agentDefaultWidthPx: 380,
+};
+
+export const webNavTabSchema = z.enum(['direct', 'library']);
+export type WebNavTab = z.infer<typeof webNavTabSchema>;
+
+export const agentDrawerModeSchema = z.enum(['chat', 'single_analysis', 'multi_compare']);
+export type AgentDrawerMode = z.infer<typeof agentDrawerModeSchema>;
+
+export const agentDockViewSchema = z.enum(['chat', 'activity']);
+export type AgentDockView = z.infer<typeof agentDockViewSchema>;
+
+export const agentDockSnapSchema = z.enum(['collapsed', 'expanded', 'maximized']);
+export type AgentDockSnap = z.infer<typeof agentDockSnapSchema>;
+
+export const agentDockStateSchema = z.object({
+  snap: agentDockSnapSchema.default('collapsed'),
+  activeView: agentDockViewSchema.default('chat'),
+  heightPx: z.number().int().min(200).max(1200).default(340),
+  attachedJobIds: z.array(id).default([]),
+  mode: agentDrawerModeSchema.default('chat'),
+});
+export type AgentDockState = z.infer<typeof agentDockStateSchema>;
+
+export const agentDrawerStateSchema = z.object({
+  expanded: z.boolean().default(false),
+  widthPx: z.number().int().min(320).max(640).default(380),
+  position: z
+    .object({
+      x: z.number(),
+      y: z.number(),
+    })
+    .optional(),
+  attachedJobIds: z.array(id).default([]),
+  mode: agentDrawerModeSchema.default('chat'),
+});
+export type AgentDrawerState = z.infer<typeof agentDrawerStateSchema>;
+
+export const autopilotConfigSchema = z.object({
+  enabled: z.boolean().default(true),
+  scheduledSearch: z.boolean().default(true),
+  autoFilterLowMatch: z.boolean().default(true),
+  prebuildResume: z.boolean().default(true),
+  autoFollowUp: z.boolean().default(true),
+});
+export type AutopilotConfig = z.infer<typeof autopilotConfigSchema>;
+
+export const dragPayloadSchema = z.object({
+  sourceTab: webNavTabSchema,
+  jobIds: z.array(id).min(1),
+});
+export type DragPayload = z.infer<typeof dragPayloadSchema>;
+
+export const dropTargetSchema = z.enum(['basket', 'agent_drawer', 'detail_pane']);
+export type DropTarget = z.infer<typeof dropTargetSchema>;
+
+export const batchQueueActionSchema = z.enum(['batch_apply', 'agent_screen', 'archive', 'clear']);
+export type BatchQueueAction = z.infer<typeof batchQueueActionSchema>;
+
+export const batchQueueStateSchema = z.object({
+  selectedJobIds: z.array(id).default([]),
+  queuedJobIds: z.array(id).default([]),
+  anchorJobId: id.nullable().default(null),
+  sending: z.boolean().default(false),
+  completedCount: z.number().int().min(0).default(0),
+  totalCount: z.number().int().min(0).default(0),
+});
+export type BatchQueueState = z.infer<typeof batchQueueStateSchema>;
+
+export const webSettingsSectionSchema = z.enum(['delivery', 'ai']);
+export type WebSettingsSection = z.infer<typeof webSettingsSectionSchema>;
+
+export const webSettingsSchema = z.object({
+  activeSection: webSettingsSectionSchema.default('delivery'),
+  open: z.boolean().default(false),
+  delivery: z.object({
+    defaultResumeName: z.string().trim().min(1).max(200).default('默认简历'),
+    batchIntervalMs: z.number().int().min(500).max(30000).default(2500),
+    confirmBeforeDirectApply: z.boolean().default(true),
+  }),
+  ai: z.object({
+    modelConfig: modelConfigurationInput.optional(),
+    greetingTemplate: z.string().max(2000).default(''),
+    selectionActions: z.array(z.string().trim().min(1).max(32)).max(5).default([]),
+  }),
+});
+export type WebSettings = z.infer<typeof webSettingsSchema>;
+
+export const webWorkbenchStateSchema = z.object({
+  activeTab: webNavTabSchema.default('direct'),
+  activeJobId: id.nullable().default(null),
+  agentDrawer: agentDrawerStateSchema,
+  agentDock: agentDockStateSchema.optional(),
+  autopilot: autopilotConfigSchema.optional(),
+  batchQueue: batchQueueStateSchema,
+  settings: webSettingsSchema,
+});
+export type WebWorkbenchState = z.infer<typeof webWorkbenchStateSchema>;

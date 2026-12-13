@@ -1,13 +1,13 @@
 import { z } from 'zod';
 import { taskSchema, modelMessageSchema, type ModelMessage } from './runtime.js';
 import { sessionSchema } from './session.js';
-import { profileSchema, evidenceSchema } from '../career/index.js';
+import { preferenceSchema, resumeSchema } from '../career/index.js';
 import { messageSchema } from '../system/messages.js';
 
 export const contextInputSchema = z.object({
   task: taskSchema,
-  profile: profileSchema,
-  evidences: z.array(evidenceSchema),
+  preference: preferenceSchema,
+  resume: resumeSchema,
   messages: z.array(messageSchema),
   session: sessionSchema,
 });

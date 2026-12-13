@@ -6,16 +6,16 @@ import { messageSchema } from '../system/messages.js';
 import { cardSchema, responseSchema } from '../infrastructure/automation/interaction.js';
 
 export const schemas = {
-  profile: career.profileSchema,
-  evidence: career.evidenceSchema,
+  preference: career.preferenceSchema,
+  resume: career.resumeSchema,
   job: career.jobSchema,
+  recommendation: career.recommendationSchema,
   opportunity: career.opportunitySchema,
   feedback: career.feedbackSchema,
   preparation: career.preparationSchema,
   artifact: career.artifactSchema,
   application: career.applicationSchema,
   offer: career.offerSchema,
-  proposal: career.proposalSchema,
   session: agent.sessionSchema,
   message: messageSchema,
   task: agent.taskSchema,

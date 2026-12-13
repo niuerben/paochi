@@ -20,10 +20,11 @@ export default defineConfig({
   resolve: {
     alias: {
       '@paochi/contracts': resolve(import.meta.dirname, 'packages/contracts/src/index.ts'),
+      '@paochi/sdk': resolve(import.meta.dirname, 'packages/sdk/src/index.ts'),
     },
   },
   test: {
-    include: ['packages/*/test/smoke/**/*.test.ts'],
+    include: ['packages/*/test/smoke/**/*.test.ts', 'tests/smoke/**/*.test.ts'],
     exclude: ['**/node_modules/**', '**/dist/**'],
     testTimeout: 240000,
   },

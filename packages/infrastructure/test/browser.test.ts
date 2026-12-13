@@ -1243,15 +1243,15 @@ describe('exportJobs: 岗位数据导出执行测试集', () => {
 
 describe('webSearch: 网页搜索引擎检索驱动 (Serper API) 测试集', () => {
   const originalFetch = globalThis.fetch;
-  const originalEnvKey = process.env.SERPER_API_KEY;
+  const originalEnvKey = process.env.SEARCH_API_KEY;
 
   beforeEach(() => {
-    process.env.SERPER_API_KEY = 'test-serper-key-12345';
+    process.env.SEARCH_API_KEY = 'test-serper-key-12345';
   });
 
   afterEach(() => {
     globalThis.fetch = originalFetch;
-    process.env.SERPER_API_KEY = originalEnvKey;
+    process.env.SEARCH_API_KEY = originalEnvKey;
     vi.restoreAllMocks();
   });
 
@@ -1389,15 +1389,15 @@ describe('webSearch: 网页搜索引擎检索驱动 (Serper API) 测试集', () 
 
   it('TC-SERPER-05 (凭证失效结构化回执): API Key 缺失或无效时返回 FAILED 结构，绝不抛出未捕获异常', async () => {
     // 场景 A: 环境变量未配置 API Key
-    delete process.env.SERPER_API_KEY;
+    delete process.env.SEARCH_API_KEY;
     const resNoKey = await webSearch({ query: '未配置密钥测试' });
     expect(resNoKey.status).toBe('FAILED');
     if (resNoKey.status === 'FAILED') {
-      expect(resNoKey.error).toContain('SERPER_API_KEY');
+      expect(resNoKey.error).toContain('SEARCH_API_KEY');
     }
 
     // 场景 B: Serper 返回 401 Unauthorized
-    process.env.SERPER_API_KEY = 'invalid-key';
+    process.env.SEARCH_API_KEY = 'invalid-key';
     globalThis.fetch = vi.fn().mockResolvedValue({
       ok: false,
       status: 401,

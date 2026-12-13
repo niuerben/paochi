@@ -2,41 +2,17 @@ import { z } from 'zod';
 import { base, date, id, known, subject, scope } from '../foundations/common.js';
 
 export { scope };
+export * from './jobs.js';
+export * from './company.js';
+export * from './recommendations.js';
 
-export const evidenceSchema = base.extend({
-  source: z.enum(['USER', 'PROFILE_TEXT', 'FEEDBACK', 'MODEL']),
-  text: z.string().max(30000),
-  subjectId: z.string().optional(),
-  scope,
-  revoked: z.boolean().default(false),
+export const preferenceSchema = base.extend({
+  promptText: z.string().max(10000),
 });
 
-export const profileEntrySchema = z.object({
-  key: z.string().min(1),
-  value: z.string(),
-  kind: z.enum(['fact', 'capability', 'soft_preference', 'hard_constraint', 'goal']),
-  confirmed: z.boolean(),
-  scope,
-  evidenceIds: z.array(id),
-  strength: z.number().min(-1).max(1).default(0),
-  confidence: z.enum(['unknown', 'confirmed', 'supported']).default('unknown'),
-});
-
-export const profileSchema = base.extend({
-  text: z.string().max(30000),
-  entries: z.array(profileEntrySchema),
-});
-
-export const jobSchema = base.extend({
-  title: z.string().min(1),
-  company: z.string(),
-  location: known(z.string()),
-  salary: known(z.string()),
-  text: z.string().min(1).max(50000),
-  url: z.string().url().optional(),
-  sourceId: z.string(),
-  sourceKey: z.string(),
-  contentHash: z.string(),
+export const resumeSchema = base.extend({
+  content: z.string().max(30000),
+  isActive: z.boolean().default(true),
 });
 
 export const assessmentSchema = z.object({
@@ -120,18 +96,8 @@ export const offerSchema = base.extend({
   evidence: z.string(),
 });
 
-export const proposalSchema = base.extend({
-  profileVersion: z.number(),
-  entries: z.array(profileEntrySchema),
-  reason: z.string(),
-  status: z.enum(['OPEN', 'CONFIRMED', 'REJECTED', 'REVERTED']),
-  previousEntries: z.array(profileEntrySchema).optional(),
-  committedVersion: z.number().optional(),
-});
-
-export type Profile = z.infer<typeof profileSchema>;
-export type Evidence = z.infer<typeof evidenceSchema>;
-export type Job = z.infer<typeof jobSchema>;
+export type Preference = z.infer<typeof preferenceSchema>;
+export type Resume = z.infer<typeof resumeSchema>;
 export type Opportunity = z.infer<typeof opportunitySchema>;
 export type Preparation = z.infer<typeof preparationSchema>;
 export type Offer = z.infer<typeof offerSchema>;

@@ -1,17 +1,6 @@
 import { z } from 'zod';
-import { id, subject } from '../foundations/common.js';
-import type { Task } from './runtime.js';
-import {
-  profileSchema,
-  evidenceSchema,
-  jobSchema,
-  applicationSchema,
-  preparationSchema,
-  artifactSchema,
-  offerSchema,
-  assessmentSchema,
-  profileEntrySchema,
-} from '../career/index.js';
+import { id } from '../foundations/common.js';
+import { taskTypeSchema, type Task } from './runtime.js';
 import {
   formFieldDefinitionSchema,
   structuredArtifactSchema,
@@ -27,105 +16,127 @@ import {
   webSearchInputSchema,
   webSearchOutputSchema,
 } from '../infrastructure/browser.js';
-const ref = z.object({ id, version: z.number().int().positive() });
-export const toolSpecs = {
-  get_profile: {
-    description:
-      '读取职业资料与当前工作相关的有效依据。subjectId 省略时使用服务端工作上下文；显式对象必须属于当前工作关联对象。',
-    input: z.object({ subjectId: z.string().optional() }),
-    output: z.object({ profile: profileSchema, evidence: z.array(evidenceSchema) }),
-    write: false,
-  },
-  get_job: {
-    description: '读取当前工作关联岗位及 JD 版本。',
-    input: z.object({ jobId: id }),
-    output: jobSchema,
-    write: false,
-  },
-  get_application_context: {
-    description: '读取当前申请或任务的材料、进展和 Offer。',
-    input: z.object({ id }),
-    output: z.object({
-      preparation: preparationSchema.nullable(),
-      application: applicationSchema.nullable(),
-      artifacts: z.array(artifactSchema),
-      offers: z.array(offerSchema),
-    }),
-    write: false,
-  },
-  list_evidence: {
-    description:
-      '检索当前事项相关且有效的依据。省略 subjectId 不表示读取全部证据；SUBJECT 证据仅限绑定事项，反馈归属通过 Feedback.subject 解析。',
-    input: z.object({
-      subjectId: z.string().optional(),
-      limit: z.number().int().min(1).max(30).default(10),
-    }),
-    output: z.array(evidenceSchema),
-    write: false,
-  },
-  read_public_source: {
-    description: '读取已配置 Greenhouse 来源中的岗位。',
-    input: z.object({ sourceId: id, resourceId: z.string().regex(/^\d+$/) }),
-    output: z.object({ text: z.string(), url: z.string().url(), fetchedAt: z.iso.datetime() }),
-    write: false,
-  },
-  save_assessment: {
-    description:
-      '保存当前岗位判断。引用相关且未撤销的用户资料、偏好或反馈，遵守证据归属和 scope；模型自述不是证据，未知保留未知。',
-    input: z.object({
+
+export const createTaskInputSchema = z.object({
+  type: taskTypeSchema.describe('待创建的任务类型，支持 SEARCH_JOB / RECOMMEND_JOB / MAIN'),
+  reason: z.string().trim().min(1).describe('创建任务的原因或业务目标'),
+  payload: z.record(z.string(), z.unknown()).default({}).describe('任务执行业务载荷参数'),
+  dedupeKey: z.string().optional().describe('去重键'),
+});
+export type CreateTaskInput = z.infer<typeof createTaskInputSchema>;
+
+export const createTaskOutputSchema = z.object({
+  taskId: id,
+  type: taskTypeSchema,
+  status: z.literal('QUEUED'),
+});
+export type CreateTaskOutput = z.infer<typeof createTaskOutputSchema>;
+
+export const rerankJobsInputSchema = z.object({
+  jobIds: z.array(id).min(1).max(200).describe('待重排评估的岗位 ID 列表'),
+  criteria: z.record(z.string(), z.unknown()).optional().describe('额外评估维度或求职意向约束'),
+});
+export type RerankJobsInput = z.infer<typeof rerankJobsInputSchema>;
+
+export const rerankJobsOutputSchema = z.object({
+  items: z.array(
+    z.object({
       jobId: id,
-      jobVersion: z.number().int().positive(),
-      profileVersion: z.number().int().positive(),
-      assessment: assessmentSchema,
+      score: z.number().min(0).max(100).describe('匹配度综合得分 (0~100)'),
+      reason: z.string().describe('推荐或排序依据理由'),
+      flags: z.array(z.string()).default([]),
     }),
-    output: ref,
+  ),
+  total: z.number().int().nonnegative(),
+});
+export type RerankJobsOutput = z.infer<typeof rerankJobsOutputSchema>;
+
+export const pushJobsInputSchema = z.object({
+  recommendations: z
+    .array(
+      z.object({
+        jobId: id,
+        score: z.number().min(0).max(100),
+        reason: z.string().trim().min(1),
+      }),
+    )
+    .min(1)
+    .max(100)
+    .describe('经过质检的岗位推荐候选清单'),
+});
+export type PushJobsInput = z.infer<typeof pushJobsInputSchema>;
+
+export const pushJobsOutputSchema = z.object({
+  ok: z.boolean(),
+  count: z.number().int().nonnegative(),
+  recommendationIds: z.array(id),
+});
+export type PushJobsOutput = z.infer<typeof pushJobsOutputSchema>;
+
+export const updatePreferenceInputSchema = z.object({
+  promptText: z.string().trim().min(1).max(10000).describe('更新后的求职偏好提示词（意向岗位、目标城市、薪资底线、排斥规则等）'),
+});
+export type UpdatePreferenceInput = z.infer<typeof updatePreferenceInputSchema>;
+
+export const updatePreferenceOutputSchema = z.object({
+  ok: z.literal(true),
+  version: z.number().int().positive(),
+  updatedAt: z.string(),
+});
+export type UpdatePreferenceOutput = z.infer<typeof updatePreferenceOutputSchema>;
+
+export const toolSpecs = {
+  create_task: {
+    description: '在任务队列中追加一个异步子任务（如 SEARCH_JOB 岗位发现任务）。',
+    input: createTaskInputSchema,
+    output: createTaskOutputSchema,
     write: true,
   },
-  save_draft: {
-    description:
-      '保存当前准备任务的草稿与缺失项。职业事实引用用户资料或用户确认的画像事实依据；反馈和模型自述不能证明经历，事实依据不足列入 missing。',
-    input: z.object({
-      preparationId: id,
-      preparationVersion: z.number().int().positive(),
-      text: z.string().min(1).max(30000),
-      evidenceIds: z.array(id),
-      missing: z.array(z.string()).max(30),
-    }),
-    output: ref,
+  rerank_jobs: {
+    description: '对候选岗位列表执行多维度重排（协同过滤、粗排、精排评估），返回带匹配分值的候选岗位。',
+    input: rerankJobsInputSchema,
+    output: rerankJobsOutputSchema,
+    write: false,
+  },
+  push_jobs: {
+    description: '将质检合格的岗位推荐结果推送持久化至 recommendations 表。',
+    input: pushJobsInputSchema,
+    output: pushJobsOutputSchema,
     write: true,
   },
-  propose_profile_change: {
-    description:
-      '为用户提出结构化画像修改，等待明确确认。提出及确认时都校验证据有效性、归属和目标 scope；扩大范围只在用户确认后生效。',
+  get_jobs: {
+    description: '查询本地岗位库。支持按唯一 ID 查详情，或按企业、城市、关键词多维检索候选岗位列表。',
     input: z.object({
-      profileVersion: z.number().int().positive(),
-      entries: z.array(profileEntrySchema).min(1).max(100),
-      reason: z.string().max(3000),
+      id: id.optional(),
+      keyword: z.string().trim().max(100).optional(),
+      company: z.string().trim().max(100).optional(),
+      location: z.string().trim().max(50).optional(),
+      status: z.enum(['OPEN', 'CLOSED', 'ALL']).default('OPEN'),
+      limit: z.number().int().min(1).max(20).default(10),
     }),
-    output: z.object({ proposal: ref, card: ref }),
-    write: true,
+    output: z.object({
+      total: z.number().int().nonnegative(),
+      jobs: z.array(
+        z.object({
+          id: id,
+          company: z.string(),
+          title: z.string(),
+          detailUrl: z.string(),
+          applyUrl: z.string().optional(),
+          locations: z.array(z.string()),
+          salary: z.string().optional(),
+          status: z.string(),
+          snippet: z.string().max(500),
+          text: z.string().max(50000).optional(),
+        }),
+      ),
+    }),
+    write: false,
   },
-  present_interaction: {
-    description: '展示当前工作澄清卡或 Offer 选择卡；选项由服务端配置。',
-    input: z.object({
-      subject,
-      kind: z.enum(['clarification', 'offer']),
-      title: z.string().max(300),
-      explanation: z.string().max(3000),
-      field: z.string().max(100).optional(),
-    }),
-    output: ref,
-    write: true,
-  },
-  save_follow_up: {
-    description: '把用户提供的申请进展整理为待确认卡片。',
-    input: z.object({
-      applicationId: id,
-      applicationVersion: z.number().int().positive(),
-      status: z.enum(['APPLIED', 'TEST', 'INTERVIEW', 'OFFER', 'REJECTED', 'WITHDRAWN']),
-      evidence: z.string().min(1).max(10000),
-    }),
-    output: ref,
+  update_preference: {
+    description: '更新用户的求职偏好提示词（意向岗位、目标城市、薪资底线、排斥规则等）。用户表达偏好变更或不感兴趣反馈时调用。',
+    input: updatePreferenceInputSchema,
+    output: updatePreferenceOutputSchema,
     write: true,
   },
 };
@@ -141,7 +152,7 @@ export const toolPolicies = Object.fromEntries(
   (Object.keys(toolSpecs) as ToolName[]).map((name) => [
     name,
     {
-      timeoutMs: name === 'read_public_source' ? 15000 : 5000,
+      timeoutMs: 5000,
       category: toolSpecs[name].write ? 'WRITE' : 'READ',
       idempotency: 'WORK_ITEM_CALL_ID_INPUT_HASH',
     },
@@ -271,7 +282,6 @@ export const browserToolPolicy = {
   activation: 'ALWAYS_AVAILABLE',
 } as const;
 
-
 export const registryToolInputSchema = z.object({
   name: z.string().min(1),
   description: z.string().min(1),
@@ -288,5 +298,7 @@ export interface ToolRegistryPort {
   registryTool(input: RegistryToolInput): void;
 }
 
-
-
+/** 智能体最小工具集矩阵常量 */
+export const MAIN_AGENT_TOOLS = ['create_task', 'get_jobs', 'update_preference'] as const;
+export const SEARCH_AGENT_TOOLS = ['webSearch', 'getJobPage', 'exportJobs'] as const;
+export const RECOMMEND_AGENT_TOOLS = ['rerank_jobs', 'push_jobs'] as const;

@@ -8,9 +8,8 @@ import {
   pairCodeOutput,
   deliveryAcknowledgeInput,
 } from '../src/system/api.js';
-import { evidenceSchema } from '../src/career/index.js';
+import { preferenceSchema, resumeSchema } from '../src/career/index.js';
 import { deliverySchema } from '../src/system/events.js';
-import { toolSpecs } from '../src/agent/tools.js';
 import {
   apiPolicy,
   pairingPolicy,
@@ -130,8 +129,6 @@ describe('evidence and confirmation contracts', () => {
     expect((evidenceUsePolicy[use].sources as readonly string[]).includes(source)).toBe(eligible);
   });
   it('binds omitted subjects and feedback to server-resolved work context', () => {
-    expect(toolSpecs.list_evidence.input.parse({})).toEqual({ limit: 10 });
-    expect(toolSpecs.get_profile.input.parse({})).toEqual({});
     expect(evidencePolicy.omittedSubject).toBe('CURRENT_WORK_CONTEXT');
     expect(evidencePolicy.explicitSubject).toBe('CURRENT_WORK_RELATED_OBJECTS_ONLY');
     expect(evidencePolicy.feedbackBinding).toBe('RESOLVE_FEEDBACK_SUBJECT');
@@ -140,25 +137,15 @@ describe('evidence and confirmation contracts', () => {
     expect(evidencePolicy.validationStages).toEqual(['PROPOSE', 'CONFIRM']);
     expect(evidencePolicy.scopeExpansion).toBe('EXPLICIT_PROFILE_PROPOSAL_CONFIRMATION');
   });
-  it('does not require new binding fields on existing evidence rows', () => {
-    const evidence = {
+  it('validates preference and resume schemas independently', () => {
+    const baseMeta = {
       id: crypto.randomUUID(),
       version: 1,
       createdAt: '2026-10-06T12:00:00Z',
       updatedAt: '2026-10-06T12:00:00Z',
-      source: 'PROFILE_TEXT',
-      text: 'user text',
-      scope: 'LONG_TERM',
     };
-    expect(evidenceSchema.parse(evidence).revoked).toBe(false);
-    expect(
-      evidenceSchema.safeParse({
-        ...evidence,
-        source: 'FEEDBACK',
-        scope: 'SUBJECT',
-        subjectId: crypto.randomUUID(),
-      }).success,
-    ).toBe(true);
+    expect(preferenceSchema.parse({ ...baseMeta, promptText: '只看上海或杭州前端岗' }).promptText).toBe('只看上海或杭州前端岗');
+    expect(resumeSchema.parse({ ...baseMeta, content: '5年 TypeScript / React 经验' }).content).toBe('5年 TypeScript / React 经验');
   });
 });
 

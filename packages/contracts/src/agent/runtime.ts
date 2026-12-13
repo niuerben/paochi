@@ -1,18 +1,26 @@
 import { z } from 'zod';
 import { base, date, id, subject } from '../foundations/common.js';
-import type { RuntimeStorePort, JobBatchStorePort } from '../infrastructure/store.js';
+import type { RuntimeStorePort, JobBatchStorePort, JobStorePort, CompanyStorePort } from '../infrastructure/store.js';
 import type { ModelPort } from '../infrastructure/model.js';
 import type { ToolRegistryPort } from './tools.js';
-export type { RuntimeStorePort } from '../infrastructure/store.js';
+export type { RuntimeStorePort, CompanyStorePort } from '../infrastructure/store.js';
 export type { ModelPort } from '../infrastructure/model.js';
 export type { ToolRegistryPort } from './tools.js';
 
 /**
+ * 0. 运行时任务类型枚举 (TaskType)
+ * 当前类型支持前台主控任务、后台职位搜索与推荐重排任务，后续按需拓展
+ */
+export const taskTypeSchema = z.enum(['MAIN', 'SEARCH_JOB', 'RECOMMEND_JOB']);
+export type TaskType = z.infer<typeof taskTypeSchema>;
+
+/**
  * 1. 运行时长任务实体契约 (Task)
- * 记录任务目标、当前代次 (generation)、租约心跳 (leaseUntil) 与检查点索引
+ * 记录任务目标、任务类型、当前代次 (generation)、租约心跳 (leaseUntil) 与检查点索引
  */
 export const taskSchema = base.extend({
   sessionId: id,
+  type: taskTypeSchema,
   subject,
   reason: z.string(),
   payload: z.record(z.string(), z.unknown()),
@@ -29,16 +37,17 @@ export type Task = z.infer<typeof taskSchema>;
 
 /**
  * 2. 运行时单次执行轨迹实体契约 (Run)
- * 记录执行代次序号 (generation)、模型调用次数、工具调用次数与终态
+ * 仅记录执行上下文与度量开销，不包含状态机
  */
 export const runSchema = base.extend({
   taskId: id,
   sessionId: id,
   parentRunId: id.optional(),
   generation: z.number(),
-  status: z.enum(['RUNNING', 'SUCCEEDED', 'WAITING_INPUT', 'FAILED', 'CANCELLED', 'INTERRUPTED']),
   modelCalls: z.number(),
   toolCalls: z.number(),
+  durationMs: z.number().optional(),
+  startedAt: date.optional(),
   finishedAt: date.optional(),
   error: z.string().optional(),
 });
@@ -129,7 +138,7 @@ export const runInputSchema = z.object({
 export type RunInput = z.infer<typeof runInputSchema>;
 
 export const runOutputSchema = z.object({
-  status: z.enum(['RUNNING', 'WAITING_INPUT', 'SUCCEEDED', 'FAILED', 'CANCELLED', 'INTERRUPTED']),
+  status: z.enum(['INTERRUPTED', 'QUEUED', 'RUNNING', 'WAITING_INPUT', 'SUCCEEDED', 'FAILED', 'CANCELLED']),
   run: runSchema,
   checkpoint: checkpointSchema.optional(),
 });
@@ -166,6 +175,8 @@ export type RuntimePolicy = typeof runtimePolicy;
 export interface AgentRuntimeDependencies {
   store: RuntimeStorePort;
   jobBatchStore?: JobBatchStorePort;
+  jobStore?: JobStorePort;
+  companyStore?: CompanyStorePort;
   model: Pick<ModelPort, 'callModel'> | ModelPort;
   tools?: ToolRegistryPort;
   runtimePolicy?: Partial<RuntimePolicy>;
@@ -179,7 +190,14 @@ export interface AgentRuntime {
   readonly runtimePolicy: RuntimePolicy;
 }
 
+/**
+ * 9. 智能体矩阵独立接口契约 (Matrix Agents)
+ * 由 packages/agent/src/runtime.ts 分别导出具体实现类
+ */
+export interface MainAgent extends AgentRuntime {}
+export interface SearchAgent extends AgentRuntime {}
+export interface RecommendAgent extends AgentRuntime {}
+
 export type claim = (taskId: string) => Promise<ClaimOutput>;
 export type run = (runId: string) => Promise<RunOutput>;
 export type resume = (taskId: string) => Promise<ResumeOutput>;
-

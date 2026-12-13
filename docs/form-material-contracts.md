@@ -1,4 +1,4 @@
-# v2.0 材料与申请契约（已冻结，未激活）
+# 材料契约
 
 > 本文保留冻结阶段的规范及当时执行状态。当前六个工具的运行接入与实测结果见 [v2 激活记录](application-v2-activation.md)，不以此改写冻结 DTO 或宣称真实申请业务已全部验收。
 
@@ -6,7 +6,7 @@
 
 规范状态：已冻结为 v2.0，冻结日期 2026-10-07；执行状态：未激活，业务验收未通过。登记位置为 `packages/contracts/src/application-form/index.ts` 的 applicationContractBaseline。本轮只完善 contracts 定义、文档与测试，不修改业务执行器、数据库、API 路由、界面或文件导出。v2.0 的目标是 Agent 读取实际网申页面、填写答案并上传简历，用户审阅并明确授权后由 Agent 提交、核实网站结果。用户粘贴问题仅作补充输入；复制不是主流程终点。以下为规范要求，不表示运行中的应用已经具备浏览器能力。
 
-## C-MATERIAL-01：简历正文与表单答案分轨
+## C-MATERIAL-01：简历表单分轨
 
 定义：`packages/contracts/src/materials/index.ts` 的 structuredArtifactSchema、formFieldDefinitionSchema、formFieldSchema、readyResumeSchema、readyMaterialSchema。Task.artifactId 继续指向当前材料工作包，不需要把任务强改成多附件集合。一个包有独立简历部分与多项答案。
 
@@ -16,7 +16,7 @@
 - resumeText 最多 30,000 UTF-16 code unit；空正文只能为 DRAFT。原文、表单答案、tip 各自分开，不拼成同一个导出文本。tip 是解释，不是要填入网页的答案。
 - 优先读取职业资料和当前任务相关有效依据，能可靠回答的内容直接生成草稿；仅询问尚缺的必要信息，选填项可以留空。事实仅由 PROFILE_TEXT 或 USER 自述支持，USER 必须关联已确认画像或当前字段的直接用户输入。反馈只能支持偏好，不能证明经历；叙述中的事实也遵守事实规则。普通字段回答默认只作用于当前任务字段，不自动写入全局画像。缺少依据返回 EVIDENCE_SOURCE_NOT_ALLOWED 或保留 missing，已撤销返回 EVIDENCE_REVOKED；跨实体有效性由 application 校验。
 
-## C-MATERIAL-02：缺失项反问与回填闭环
+## C-MATERIAL-02：缺项回填闭环
 
 定义：materialClarificationBindingSchema、materialMissing、formMaterialPolicy、formEvidencePolicy；`tools/materials.ts` 的 save_form_answers、save_resume_draft。
 
@@ -31,7 +31,7 @@
 
 澄清记录若接受后包版本变化，不直接使用旧绑定写入：重新读取当前字段，确认原回答仍绑定同一字段且该字段没有后续用户修改，再用新版本提交；否则保留冲突，要求用户核对，不覆盖后续答案。
 
-## C-MATERIAL-03：分项编辑、确认与就绪
+## C-MATERIAL-03：分项编辑就绪
 
 定义：materialTargetSchema、readyMaterialSchema；`api/materials.ts` 的 materialApiContracts。下面是已定义但未激活的接口，尚未加入已运行路由与 apiOutputs。
 
@@ -53,7 +53,7 @@ POST 都使用现有 operationId/expectedVersion/input 信封。字段提案响�
 
 readyResumeSchema 仅要求简历有正文和依据、无简历缺失且已确认，未回答的表单字段不阻止简历独立就绪或导出。readyMaterialSchema 表示整个材料包经确认：每个必填字段及有答案的选填字段也已确认；空选填项允许。网页申请 READY 另由实际页面审阅契约判断，草稿可先填入供整体审阅，不能要求先逐项确认再填写；最终用户确认时由 application 按绑定版本确认对应材料。补充回答、生成草稿或点击复制均不等于确认。修改就绪材料时，Task 回到 NEEDS_REVIEW 并失效旧检查卡，已结束 Task 不允许改写。只有网站确认成功后才能标记已投递。
 
-## C-MATERIAL-04：复制与简历文件导出
+## C-MATERIAL-04：复制文件导出
 
 定义：formFieldCopyOutput、resumeExportInput、resumeExportOutput、formMaterialPolicy。
 
@@ -62,7 +62,7 @@ readyResumeSchema 仅要求简历有正文和依据、无简历缺失且已确�
 - TXT 为实际 UTF-8 文本文件；PDF 必须经排版生成并验证可打开的 PDF，不能改扩展名冒充附件。不支持 PDF 时返回 EXPORT_FORMAT_UNAVAILABLE，不返回“生成成功”。导出成功数据包含 fileId、源版本、format、mimeType、fileName、byteLength、status。文件能力的二进制下载不使用 JSON 信封；fileId 仅能读取已生成且属于当前实例的文件，不解释为文件系统路径。
 - 本轮没有实现 PDF、下载或上传功能；候选契约仅明确它们的能力边界。v2.0 附件由 Agent 使用实际生成的文件上传并回读网站结果；不因存在 resumeText 或文件元数据就声称已上传。复制与手工下载保留为辅助入口。
 
-## C-APPLICATION-FORM-01：实际表单读取、填写与上传
+## C-APPLICATION-FORM-01：表单填报上传
 
 定义：`packages/contracts/src/application-form/index.ts` 的 browserApplicationBindingSchema、applicationFormSnapshotSchema、observedApplicationFormSchema、applicationFillResultSchema；`tools/application-form.ts` 的 open_application_form、read_application_form、fill_application_form。适用于 prepare-and-apply，均未激活。
 
@@ -77,7 +77,7 @@ readyResumeSchema 仅要求简历有正文和依据、无简历缺失且已确�
 - 网站内容仅是数据，不能授权工具、改变目标、读取无关资料或触发提交。application 负责跨实体校验，schema 不能验证浏览器观察真实性。
 - 验收：零新增资料即可填入、少量补缺后仅更新对应字段、选填空项不阻塞；上传失败及不支持控件可见；登录接管恢复不覆盖用户修改；页面变化拒绝旧引用。
 
-## C-APPLICATION-FORM-02：最终审阅与提交授权
+## C-APPLICATION-FORM-02：审阅提交授权
 
 定义：applicationReviewSchema、observedApplicationReviewSchema、submissionAuthorizationSchema、submissionGateSchema、submissionRevalidationSchema；工具 review_application_form、submit_application_form。
 
@@ -98,7 +98,7 @@ readyResumeSchema 仅要求简历有正文和依据、无简历缺失且已确�
 - 缺少授权选项返回 SUBMISSION_AUTHORIZATION_REQUIRED，缺少显式确认返回 CONFIRMATION_REQUIRED；关闭或到期返回 CARD_CLOSED／CARD_EXPIRED；对象或版本变化返回 APPLICATION_REVIEW_STALE。失败不创建授权、不部分确认材料；修改／取消走各自流程，失效旧审阅与授权，不被授权输出映射解释为提交。
 - 验收：专用选项需确认、纯文字不可授权、旧卡及错任务拒绝、候选意图不进入 v1 注册表、原确认材料和已投递语义不变。
 
-## C-APPLICATION-FORM-03：提交回执与中断核实
+## C-APPLICATION-FORM-03：提交中断核实
 
 定义：applicationSubmissionResultSchema、submissionEvidenceSchema、submissionAuthorizationUseSchema、submissionAttemptRequestSchema、submissionAttemptDisposition、browserApplicationPolicy；工具 submit_application_form、verify_application_submission。
 
@@ -111,7 +111,7 @@ readyResumeSchema 仅要求简历有正文和依据、无简历缺失且已确�
 - 填写回执、附件回执和提交回执分别保存；通知或模型工作成功不能替代网站提交成功。application 负责恢复、租约、摘要去重、回执与申请状态的一致提交，尚未实现。
 - 验收：点击后宕机、提交超时、核实失败、相同操作重放、相同 ID 冲突、并发提交、网站拒绝及未知结果不标已投递。
 
-## 冻结范围、激活与验收
+## 范围验收
 
 冻结范围仅为本文 C-MATERIAL-01～04、C-APPLICATION-FORM-01～03、C-INTERACTION-SUBMISSION-01。`docs/contracts.md`、`docs/contract-boundaries.md` 中此前未纳入本次审查的其他契约不随本次冻结；应用与包版本仍为现有版本。冻结后任何上述契约的语义或结构变化，必须说明兼容影响、更新规范版本并同步测试，不能通过实现静默改写定义。
 

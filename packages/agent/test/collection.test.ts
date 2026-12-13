@@ -5,22 +5,22 @@ import type { Checkpoint, JobBatch, JobBatchStorePort, ModelMessage, Run, Runtim
 
 const meta = () => ({ id: randomUUID(), version: 1, createdAt: new Date().toISOString(), updatedAt: new Date().toISOString() });
 function fixture() {
-  const task: Task = { ...meta(), sessionId: randomUUID(), subject: { kind: 'conversation', id: randomUUID(), version: 0 },
+  const task: Task = { ...meta(), sessionId: randomUUID(), type: 'SEARCH_JOB', subject: { kind: 'conversation', id: randomUUID(), version: 0 },
     reason: '整页实习岗位', payload: { outputDir: 'data/tmp/collection', targetCompanyCount: 1 }, dedupeKey: randomUUID(), status: 'RUNNING', generation: 1, attempts: 1 };
-  const run: Run = { ...meta(), taskId: task.id, sessionId: task.sessionId, generation: 1, status: 'RUNNING', modelCalls: 0, toolCalls: 0 };
+  const run: Run = { ...meta(), taskId: task.id, sessionId: task.sessionId, generation: 1, modelCalls: 0, toolCalls: 0 };
   task.lastRunId = run.id;
   let checkpoint: Checkpoint = { ...meta(), taskId: task.id, runId: run.id, messages: [], context: '{}', profileVersion: 0,
     phase: 'MODEL', modelCalls: 0, toolCalls: 0, pendingCalls: [] };
   const batches = new Map<string, JobBatch>();
   const receipts = new Map<string, ToolExecution>();
   const store: RuntimeStorePort & JobBatchStorePort = {
-    claimTask: async () => ({ task, run }), renewLease: async () => {}, getTask: async () => task, getRun: async () => run,
+    createTask: async (input) => ({ ...task, ...input }), claimNextTask: async () => ({ task, run }), getQueueDepth: async () => 0, claimTask: async () => ({ task, run }), renewLease: async () => {}, getTask: async () => task, getRun: async () => run,
     getLatestRun: async () => run, getLatestCheckpoint: async () => checkpoint,
     saveCheckpoint: async (value) => { checkpoint = structuredClone(value); },
     saveToolExecution: async (value) => { receipts.set(value.callId, structuredClone(value)); },
     getToolExecution: async (_task, call) => receipts.get(call),
     commitTask: async (_task, _run, status, options) => {
-      task.status = status; run.status = status === 'QUEUED' ? 'INTERRUPTED' : status;
+      task.status = status; 
       Object.assign(run, options?.runUpdates); if (options?.checkpoint) checkpoint = structuredClone(options.checkpoint);
     },
     saveJobBatch: async (batch) => { batches.set(batch.id, batch); },

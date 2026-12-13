@@ -1,3 +1,4 @@
+import { formatJobDetail } from './jd-pipeline.js';
 import { chromium, type Browser, type BrowserContext, type Page, type ElementHandle } from 'playwright-core';
 import { createHash, randomUUID } from 'node:crypto';
 import { mkdir, readFile, realpath, rename, unlink, writeFile } from 'node:fs/promises';
@@ -8,28 +9,160 @@ import {
   exportJobsInputSchema, exportJobsOutputSchema, rawDiscoveredJobSchema, jobBatchSchema, jobExportSchema,
   webSearchInputSchema, webSearchOutputSchema, webSearchResultItemSchema,
   type GetJobPageInput, type GetJobPageOutput, type ExportJobsInput, type ExportJobsOutput,
-  type WebSearchInput, type WebSearchOutput, type JobBatchStorePort, type JobExtraction, type RawDiscoveredJob, type RuntimeWriteOwner, type JobBatch,
+  type WebSearchInput, type WebSearchOutput, type WebSearchOptions, type CompanyDirectory, type JobBatchStorePort, type JobExtraction, type RawDiscoveredJob, type RuntimeWriteOwner, type JobBatch,
 } from '@paochi/contracts';
 
-export async function webSearch(input: WebSearchInput): Promise<WebSearchOutput> {
+export async function webSearch(input: WebSearchInput, optionsParam?: WebSearchOptions): Promise<WebSearchOutput> {
   try {
     const options = webSearchInputSchema.parse(input);
-    const apiKey = process.env.SERPER_API_KEY?.trim();
-    if (!apiKey) throw new Error('请在 .env 中配置 SERPER_API_KEY。');
-    const response = await fetch('https://google.serper.dev/search', {
-      method: 'POST',
-      headers: { 'X-API-KEY': apiKey, 'Content-Type': 'application/json' },
-      body: JSON.stringify({ q: options.query, num: options.limit }),
-      signal: AbortSignal.timeout(15_000),
-    });
-    if (!response.ok) {
-      const hint = response.status === 401 || response.status === 403 ? '请检查 SERPER_API_KEY。'
-        : response.status === 429 ? '请求被限流或配额已耗尽。' : '上游服务请求失败。';
-      throw new Error(`Serper HTTP ${response.status}：${hint}`);
+    const store = optionsParam?.companyStore;
+
+    // 1. 尝试提取搜索词中的目标企业，执行本地前置拦截 (Fast-Path)
+    if (store) {
+      const cleanedTarget = options.query
+        .replace(/(?:校园?|社会?)?招聘|校招|社招|实习(?:生)?|官网|门户|工作|职位|\d{4}届?|最新|官方|jobs?|careers?|recruitment/gi, ' ')
+        .trim();
+
+      let matchedCompany: CompanyDirectory | undefined;
+      if (cleanedTarget) {
+        matchedCompany = await store.lookupCompany(cleanedTarget);
+      }
+      if (!matchedCompany) {
+        matchedCompany = await store.lookupCompany(options.query);
+      }
+
+      if (!matchedCompany) {
+        const allCompanies = await store.listCompanies(500);
+        const qLower = options.query.toLowerCase();
+        const candidateList: Array<{ comp: CompanyDirectory; matchLen: number }> = [];
+        for (const comp of allCompanies) {
+          if (qLower.includes(comp.name.toLowerCase())) {
+            candidateList.push({ comp, matchLen: comp.name.length });
+            continue;
+          }
+          for (const alias of comp.aliases) {
+            if (alias && qLower.includes(alias.toLowerCase())) {
+              candidateList.push({ comp, matchLen: alias.length });
+              break;
+            }
+          }
+        }
+        if (candidateList.length > 0) {
+          candidateList.sort((a, b) => b.matchLen - a.matchLen);
+          matchedCompany = candidateList[0].comp;
+        }
+      }
+
+      if (matchedCompany) {
+        const results: Extract<WebSearchOutput, { status: 'SUCCESS' }>['results'] = [];
+        const seenUrls = new Set<string>();
+
+        // 1. 专职日常实习通道 (在校生日常实习、暑期实习直聘专线)
+        if (matchedCompany.internshipUrl && !seenUrls.has(matchedCompany.internshipUrl)) {
+          seenUrls.add(matchedCompany.internshipUrl);
+          results.push({
+            title: `${matchedCompany.name} - 官方日常实习/实习生招聘专线`,
+            url: matchedCompany.internshipUrl,
+            snippet: `【官方日常实习专线】状态: ${matchedCompany.status}；主名称: ${matchedCompany.name}；适合在校生日常实习、暑期实习与算法/工程实习生直投。`,
+            domainMatch: true,
+            isJobHub: true,
+          });
+        }
+
+        // 2. 飞书 / Moka / 北森等 ATS 直聘系统通道
+        if (matchedCompany.atsUrl && !seenUrls.has(matchedCompany.atsUrl)) {
+          seenUrls.add(matchedCompany.atsUrl);
+          results.push({
+            title: `${matchedCompany.name} - 官方直聘系统 (ATS直达通道)`,
+            url: matchedCompany.atsUrl,
+            snippet: `【ATS直聘系统】挂载在官方招聘系统（如飞书/Moka），页面纯净无多余动效，岗位列表结构清晰，便于自动化快速抽取。`,
+            domainMatch: true,
+            isJobHub: true,
+          });
+        }
+
+        // 3. 官方校园招聘门户 (应届秋招/春招大厅)
+        if (matchedCompany.campusUrl && !seenUrls.has(matchedCompany.campusUrl)) {
+          seenUrls.add(matchedCompany.campusUrl);
+          results.push({
+            title: `${matchedCompany.name} - 官方校园招聘门户 (应届校招大厅)`,
+            url: matchedCompany.campusUrl,
+            snippet: `【官方校招大厅】状态: ${matchedCompany.status}；主名称: ${matchedCompany.name}；面向应届毕业生秋招与春招正式项目，包含全景项目介绍与职位通道。`,
+            domainMatch: true,
+            isJobHub: true,
+          });
+        }
+
+        // 4. 官方社会招聘主页
+        if (matchedCompany.socialUrl && !seenUrls.has(matchedCompany.socialUrl)) {
+          seenUrls.add(matchedCompany.socialUrl);
+          results.push({
+            title: `${matchedCompany.name} - 官方社会招聘主页`,
+            url: matchedCompany.socialUrl,
+            snippet: `【官方社会招聘】面向具备全职工作经验的社会专业人才。`,
+            domainMatch: true,
+            isJobHub: false,
+          });
+        }
+
+        if (results.length > 0) {
+          return webSearchOutputSchema.parse({
+            status: 'SUCCESS',
+            query: options.query,
+            total: results.length,
+            results,
+          });
+        }
+      }
     }
-    const data: unknown = await response.json();
+
+    // 2. 本地未命中，穿透保底执行真实在线搜索 (Fallback)
+    const engine = (process.env.SEARCH_ENGINE?.trim() || 'serper').toLowerCase();
+    const apiKey = process.env.SEARCH_API_KEY?.trim();
+    if (!apiKey) throw new Error('请在 .env 中配置 SEARCH_API_KEY。');
+
+    let data: unknown;
+    if (engine === 'deepseek') {
+      const response = await fetch('https://api.deepseek.com/v1/tools/search', {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${apiKey}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ query: options.query, count: options.limit }),
+        signal: AbortSignal.timeout(15_000),
+      });
+      if (!response.ok) {
+        const hint = response.status === 401 || response.status === 403 ? '请检查 SEARCH_API_KEY。'
+          : response.status === 429 ? '请求被限流或配额已耗尽。' : '上游服务请求失败。';
+        throw new Error(`DeepSeek Search HTTP ${response.status}：${hint}`);
+      }
+      const raw: unknown = await response.json();
+      const items = Array.isArray((raw as any)?.results)
+        ? (raw as any).results
+        : Array.isArray((raw as any)?.data)
+          ? (raw as any).data
+          : [];
+      data = {
+        organic: items.map((item: any) => ({
+          title: item?.title ?? '',
+          link: item?.url ?? item?.link ?? '',
+          snippet: item?.snippet ?? item?.content ?? '',
+        })),
+      };
+    } else {
+      const response = await fetch('https://google.serper.dev/search', {
+        method: 'POST',
+        headers: { 'X-API-KEY': apiKey, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ q: options.query, num: options.limit }),
+        signal: AbortSignal.timeout(15_000),
+      });
+      if (!response.ok) {
+        const hint = response.status === 401 || response.status === 403 ? '请检查 SEARCH_API_KEY。'
+          : response.status === 429 ? '请求被限流或配额已耗尽。' : '上游服务请求失败。';
+        throw new Error(`Serper HTTP ${response.status}：${hint}`);
+      }
+      data = await response.json();
+    }
     if (!data || typeof data !== 'object' || Array.isArray(data)) {
-      throw new Error('Serper 返回了无效的搜索响应。');
+      throw new Error('搜索引擎返回了无效的搜索响应。');
     }
     const { answerBox, organic } = data as Record<string, unknown>;
     if (organic !== undefined && !Array.isArray(organic)) {
@@ -101,6 +234,32 @@ export async function webSearch(input: WebSearchInput): Promise<WebSearchOutput>
 
     candidates.sort((a, b) => b.score - a.score);
     const results = candidates.slice(0, options.limit).map(c => c.item);
+
+    // 3. 后置回写沉淀：将搜索发现的权威招聘入口自动注册到本地企业库
+    if (store && results.length > 0) {
+      const top = results[0];
+      if (top && !isThirdPartyOrAggregator(top.title, top.url)) {
+        const cleanedName = options.query
+          .replace(/(?:校园?|社会?)?招聘|校招|社招|实习(?:生)?|官网|门户|工作|职位|\d{4}届?|最新|官方|jobs?|careers?|recruitment/gi, ' ')
+          .trim();
+        const detectedName = cleanedName || top.title.split(/[-_|—]/)[0].trim();
+        if (detectedName && detectedName.length <= 50) {
+          try {
+            const isCampus = /campus|校招|实习|trainee|intern/i.test(options.query + top.url + top.title);
+            await store.registerCompany({
+              name: detectedName,
+              aliases: [detectedName],
+              campusUrl: isCampus ? top.url : undefined,
+              socialUrl: !isCampus ? top.url : undefined,
+              status: 'CANDIDATE',
+            });
+          } catch {
+            // 忽略注册异常，保证搜索流程不受阻碍
+          }
+        }
+      }
+    }
+
     return webSearchOutputSchema.parse({
       status: 'SUCCESS', query: options.query, results, total: results.length,
     });
@@ -192,6 +351,12 @@ async function extractBatch(session: Session, pageRef: string, snapshotRef: stri
             if (value) values[name] = value;
           }
         }
+        if (!values.url) {
+          const outer = row.closest<HTMLAnchorElement>('a[href]');
+          const nested = row.querySelectorAll<HTMLAnchorElement>('a[href]');
+          const link = outer ?? (nested.length === 1 ? nested[0] : undefined);
+          if (link?.getAttribute('href')?.trim() && link.protocol === 'https:' && link.href !== location.href) values.url = link.href;
+        }
         if (!values.rawSnippet && row.innerText?.trim()) values.rawSnippet = row.innerText.trim();
         if (/已停止接受|不再接受.{0,12}申请|职位已关闭|岗位已关闭|no longer accepting|position (?:has been |is )?closed/i.test(row.innerText)) {
           error = 'JOB_CLOSED';
@@ -213,10 +378,14 @@ async function extractBatch(session: Session, pageRef: string, snapshotRef: stri
 
   // 如果指定了 nextPageSelector 或页面存在通用翻页器，自动在底层连续翻页抓取
   let effectiveNextSelector = nextPageSelector;
+  if (effectiveNextSelector && !(await session.page.locator(effectiveNextSelector).first().isVisible().catch(() => false))) {
+    effectiveNextSelector = undefined;
+  }
   if (!effectiveNextSelector) {
     try {
       effectiveNextSelector = await session.page.evaluate(() => {
         const candidates = [
+          'li.atsx-pagination-next:not(.atsx-pagination-disabled)',
           '.btn-next:not([disabled]):not(.is-disabled)',
           '.ant-pagination-next:not([aria-disabled="true"]):not(.ant-pagination-disabled)',
           '.next-pagination-item.next-next:not([disabled]):not([aria-disabled="true"])',
@@ -481,13 +650,13 @@ async function captureSnapshot(session: Session, pageRef: string): Promise<GetJo
           `${node.className} ${node.id} ${Array.from(node.attributes).map(attr => attr.name).join(' ')} ${node.querySelector('a')?.getAttribute('href') ?? ''}`)
           || (/工作地点|所属业务|岗位职责|任职要求|招聘人数|学历要求/i.test(node.innerText ?? '') && node.children.length >= 2);
         if (!node.getClientRects().length || !(node.innerText ?? node.textContent ?? '').trim()) continue;
-        if (!node.querySelector('a[href], h2, h3') && (!jobLike || node.children.length < 2)) continue;
+        if (!node.matches('a[href]') && !node.querySelector('a[href], h2, h3') && (!jobLike || node.children.length < 2)) continue;
         const selector = node.classList.length ? `${node.tagName.toLowerCase()}${Array.from(node.classList).map(c => `.${CSS.escape(c)}`).join('')}`
           : node.parentElement?.id ? `#${CSS.escape(node.parentElement.id)} > ${node.tagName.toLowerCase()}` : node.tagName.toLowerCase();
         if (selector.length > 1000 || candidates.has(selector)) continue;
         const matches = document.querySelectorAll(selector);
         if (node.querySelector(selector)) continue;
-        if (!node.querySelector('h2, h3') && !jobLike) continue;
+        if (!node.matches('a[href*="position"],a[href*="job"]') && !node.querySelector('h2, h3') && !jobLike) continue;
         if (matches.length < 2 && !node.matches('article, li, tr, [role="listitem"], [data-job-id]')) continue;
         const sample = [node, ...Array.from(node.querySelectorAll<HTMLElement>('*'))
           .filter(element => element.getClientRects().length && !['SCRIPT', 'STYLE'].includes(element.tagName)).slice(0, 12)]
@@ -510,7 +679,9 @@ async function captureSnapshot(session: Session, pageRef: string): Promise<GetJo
       }
       return Array.from(candidates, ([rowSelector, evidence]) => ({ rowSelector, ...evidence }));
     })();
-    const fullText = [document.title, structure.length ? 'DOM rowSelector candidates: ' + JSON.stringify(structure) : '',
+    const next = document.querySelector<HTMLElement>('li.atsx-pagination-next, li.ant-pagination-next, button.btn-next');
+    const nextHint = next?.getClientRects().length ? Array.from(next.classList).find(c => /(?:pagination|btn)-next$/.test(c)) : undefined;
+    const fullText = [document.title, nextHint ? 'nextPageSelector: .' + nextHint : '', structure.length ? 'DOM rowSelector candidates: ' + JSON.stringify(structure) : '',
       document.body.innerText].filter(Boolean).join('\n');
     return { nodes, data: { elements, url: location.href, title: document.title,
       text: fullText.slice(0, 10_000), truncated: truncated || fullText.length > 10_000 } };
@@ -872,5 +1043,30 @@ export async function exportJobs(input: ExportJobsInput, context?: BatchContext)
     if (temporaryPath) await unlink(temporaryPath).catch(() => {});
     unlock?.();
     if (lockKey && exportLocks.get(lockKey) === lock) exportLocks.delete(lockKey);
+  }
+}
+
+export async function readJobDetail(context: BrowserContext, url: string, title: string) {
+  const page = await context.newPage();
+  try {
+    const response = await page.goto(applicationUrlSchema.parse(url), { waitUntil: 'domcontentloaded', timeout: 25000 });
+    if (!response?.ok()) throw new Error('详情页访问失败 ' + response?.status());
+    await page.waitForFunction(name => {
+      const body = document.body?.innerText ?? '';
+      return body.replace(/\s/g, '').includes(name.replace(/\s/g, '')) &&
+        /职责|要求|工作内容|职位描述|职位介绍|Qualifications|Responsibilities/i.test(body);
+    }, title, { timeout: 12000 });
+    await page.waitForLoadState('networkidle', { timeout: 3000 }).catch(() => {});
+    const raw = await page.locator('body').innerText();
+    const start = raw.search(/^(?:职位介绍|职位描述|工作职责|工作内容|岗位职责|职位职责|岗位描述|Job Description|Responsibilities)\s*[:：]?\s*$/im);
+    const content = (start >= 0 ? raw.slice(start) : raw.slice(Math.max(0, raw.indexOf(title) + title.length)))
+      .split(/\n\s*(?:投递|立即申请|立即投递|申请职位|职位来源|相关职位|相似职位|推荐职位|分享职位|Apply Now|Similar Jobs)\s*(?:\n|$)/i)[0]!;
+    const text = formatJobDetail(content);
+    if (text.length < 60 || text.length > 50000 || !/职责|要求|工作内容|职位描述|职位说明|Qualifications|Responsibilities/i.test(text)) {
+      throw new Error('岗位详情未完整加载 ' + title);
+    }
+    return { text, closed: /^(已截止|职位已关闭|已停止招聘|已下架)$/m.test(raw) };
+  } finally {
+    await page.close();
   }
 }

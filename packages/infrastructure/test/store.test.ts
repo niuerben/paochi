@@ -15,7 +15,7 @@ import { exportJobs } from '../src/browser.js';
 const meta = () => ({ id: randomUUID(), version: 1,
   createdAt: new Date().toISOString(), updatedAt: new Date().toISOString() });
 const taskFixture = (overrides: Partial<Task> = {}) => taskSchema.parse({
-  ...meta(), sessionId: randomUUID(), subject: { kind: 'conversation', id: 'test', version: 0 },
+  ...meta(), sessionId: randomUUID(), type: 'MAIN', subject: { kind: 'conversation', id: 'test', version: 0 },
   reason: 'test', payload: {}, dedupeKey: randomUUID(), status: 'QUEUED',
   generation: 0, attempts: 0, ...overrides,
 });
@@ -40,7 +40,7 @@ describe('SqliteRuntimeStore', () => {
     store?.close();
     if (directory) rmSync(directory, { recursive: true, force: true });
   });
-  const rows = () => sql.prepare('SELECT * FROM entities ORDER BY kind, id').all();
+  const rows = () => sql.prepare('SELECT kind, id, version, payload FROM runtime_records UNION ALL SELECT kind, id, version, payload FROM collection_batches ORDER BY kind, id').all();
 
   it('persists claims and checkpoints across restart using WAL, without losing counters', async () => {
     expect(sql.prepare('PRAGMA journal_mode').get()).toMatchObject({ journal_mode: 'wal' });
@@ -50,7 +50,7 @@ describe('SqliteRuntimeStore', () => {
     expect(claimed.task).toMatchObject({ status: 'RUNNING', generation: 1, attempts: 1,
       lastRunId: claimed.run.id, version: 2 });
     expect(claimed.run).toMatchObject({ taskId: task.id, sessionId: task.sessionId,
-      generation: 1, modelCalls: 0, toolCalls: 0, status: 'RUNNING' });
+      generation: 1, modelCalls: 0, toolCalls: 0 });
     const checkpoint = checkpointFixture(task.id, claimed.run.id);
     await store.saveCheckpoint(checkpoint);
     store.close();
@@ -113,7 +113,7 @@ describe('SqliteRuntimeStore', () => {
       runUpdates: { modelCalls: 3, toolCalls: 2 } });
     expect(await store.getTask(task.id)).toMatchObject({ status: 'SUCCEEDED', checkpointId: checkpoint.id });
     expect((await store.getTask(task.id))?.leaseUntil).toBeUndefined();
-    expect(await store.getRun(run.id)).toMatchObject({ status: 'SUCCEEDED', modelCalls: 3, toolCalls: 2 });
+    expect(await store.getRun(run.id)).toMatchObject({ modelCalls: 3, toolCalls: 2 });
     expect((await store.getRun(run.id))?.finishedAt).toBeDefined();
     expect(await store.getLatestCheckpoint(task.id)).toEqual(checkpoint);
   });
@@ -128,7 +128,7 @@ describe('SqliteRuntimeStore', () => {
     await store.saveCheckpoint(checkpoint);
     vi.setSystemTime(new Date('2026-10-27T00:00:02Z'));
     const before = rows();
-    sql.exec("CREATE TRIGGER fail_takeover BEFORE UPDATE ON entities WHEN NEW.kind = 'task' BEGIN SELECT RAISE(ABORT, 'takeover failure'); END");
+    sql.exec("CREATE TRIGGER fail_takeover BEFORE UPDATE ON runtime_records WHEN NEW.kind = 'task' BEGIN SELECT RAISE(ABORT, 'takeover failure'); END");
     await expect(store.claimTask(task.id, 5000)).rejects.toThrow('takeover failure');
     expect(rows()).toEqual(before);
     sql.exec('DROP TRIGGER fail_takeover');
@@ -137,7 +137,7 @@ describe('SqliteRuntimeStore', () => {
     const second = await store.claimTask(task.id, 5000);
     expect(second.task).toMatchObject({ generation: 2, attempts: 2, checkpointId: checkpoint.id });
     expect(second.run).toMatchObject({ parentRunId: first.run.id, generation: 2 });
-    expect(await store.getRun(first.run.id)).toMatchObject({ status: 'INTERRUPTED',
+    expect(await store.getRun(first.run.id)).toMatchObject({
       finishedAt: '2026-10-27T00:00:02.000Z' });
     expect(await store.getLatestCheckpoint(task.id)).toEqual(checkpoint);
     await expect(store.renewLease(task.id, first.run.id, 1000)).rejects.toThrow();
@@ -153,7 +153,7 @@ describe('SqliteRuntimeStore', () => {
     const claimed = operation === 'claim' ? undefined : await store.claimTask(task.id, 1000);
     const before = rows();
     // Fail the final task update, after run/checkpoint writes have already executed.
-    sql.exec("CREATE TRIGGER fail_task BEFORE UPDATE ON entities WHEN NEW.kind = 'task' BEGIN SELECT RAISE(ABORT, 'injected'); END");
+    sql.exec("CREATE TRIGGER fail_task BEFORE UPDATE ON runtime_records WHEN NEW.kind = 'task' BEGIN SELECT RAISE(ABORT, 'injected'); END");
     const action = operation === 'claim' ? store.claimTask(task.id, 1000)
       : operation === 'checkpoint' ? store.saveCheckpoint(checkpointFixture(task.id, claimed!.run.id))
       : store.commitTask(task.id, claimed!.run.id, 'FAILED', {
@@ -278,7 +278,7 @@ describe('SqliteRuntimeStore', () => {
     store.close();
     store = new SqliteRuntimeStore(path);
     expect(await store.getJobExport(filePath)).toEqual(committed);
-    const row = sql.prepare("SELECT payload FROM entities WHERE kind = 'jobExport'").get()!;
+    const row = sql.prepare("SELECT payload FROM collection_batches WHERE kind = 'jobExport'").get()!;
     expect(JSON.parse(String(row.payload))).toEqual(committed);
     expect(JSON.parse(String(row.payload))).not.toHaveProperty('id');
     expect(JSON.parse(String(row.payload))).not.toHaveProperty('version');
@@ -308,7 +308,7 @@ describe('SqliteRuntimeStore', () => {
       }
       expect(await store.getJobExport(filePath)).toEqual(record);
       const key = process.platform === 'win32' ? resolve(filePath).toLowerCase() : resolve(filePath);
-      expect(sql.prepare("SELECT id FROM entities WHERE kind = 'jobExport'").all()).toEqual([{ id: key }]);
+      expect(sql.prepare("SELECT id FROM collection_batches WHERE kind = 'jobExport'").all()).toEqual([{ id: key }]);
     } finally { peer.close(); }
     await store.saveJobExport({ ...record, digest: 'c'.repeat(64), identities: ['job-1', 'job-2'],
       previousDigest: record.digest, previousIdentities: record.identities });
@@ -343,7 +343,7 @@ describe('SqliteRuntimeStore', () => {
       company: 'Example', digest: 'a'.repeat(64), identities: ['job-1'], status: 'PREPARED' });
     await store.saveJobExport(record);
     const before = rows();
-    sql.exec("CREATE TRIGGER fail_export BEFORE UPDATE ON entities WHEN NEW.kind = 'jobExport' BEGIN SELECT RAISE(ABORT, 'export failure'); END");
+    sql.exec("CREATE TRIGGER fail_export BEFORE UPDATE ON collection_batches WHEN NEW.kind = 'jobExport' BEGIN SELECT RAISE(ABORT, 'export failure'); END");
     await expect(store.saveJobExport({ ...record, status: 'COMMITTED' })).rejects.toThrow('export failure');
     expect(rows()).toEqual(before);
     sql.exec('DROP TRIGGER fail_export');
@@ -389,7 +389,7 @@ describe('SqliteRuntimeStore', () => {
 
   it('leaves incompatible legacy rows untouched and rejects reading them', async () => {
     const id = randomUUID();
-    sql.prepare('INSERT INTO entities(kind,id,version,payload) VALUES(?,?,?,?)')
+    sql.prepare('INSERT INTO runtime_records(kind,id,version,payload) VALUES(?,?,?,?)')
       .run('task', id, 1, JSON.stringify({ id, legacy: true }));
     const before = rows();
     store.close();
