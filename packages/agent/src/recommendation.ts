@@ -9,7 +9,10 @@ import {
   type Resume,
 } from '@paochi/contracts';
 
+import { extractEvidence } from '../../infrastructure/src/resume-analyzer.js';
+
 export interface CoarseRankingContext {
+  profile?: ReturnType<typeof buildSearchProfile>;
   preference?: Preference | null;
   resume?: Resume | null;
   criteria?: {
@@ -31,44 +34,48 @@ export interface CoarseScoreBreakdown {
 }
 
 const COMMON_CITIES = ['北京', '上海', '广州', '深圳', '杭州', '成都', '武汉', '南京', '西安', '苏州', '重庆', '天津', '长沙', '厦门'];
-const COMMON_ROLES = ['前端', '后端', '全栈', '算法', '客户端', 'Android', 'iOS', '测试', '运维', '产品', '设计', '数据', '架构'];
-const KNOWN_TECH_KEYWORDS = [
-  'react', 'vue', 'angular', 'typescript', 'javascript', 'node', 'nodejs',
-  'webpack', 'vite', 'nextjs', 'java', 'spring', 'python', 'go', 'golang',
-  'rust', 'docker', 'kubernetes', 'k8s', 'mysql', 'redis', '前端', '后端', '全栈', '算法',
-];
+
 
 function extractCities(text?: string): string[] {
   if (!text) return [];
   return COMMON_CITIES.filter((city) => text.includes(city));
 }
 
-function extractRoles(text?: string): string[] {
-  if (!text) return [];
-  return COMMON_ROLES.filter((role) => text.toLowerCase().includes(role.toLowerCase()));
+function extractRoles(text = ''): string[] {
+  const roles = text.split(/[。；;\n]/).filter(line => !/^(偏好|优先有|技术栈|掌握|熟悉|不考虑)/.test(line.trim()))
+    .flatMap(line => line.split(/[、，,|/]/)).map(s => s.trim()
+    .replace(/^(?:意向岗位|求职意向|目标岗位|期望|希望|寻找|想找|只看|优先考虑|倾向|应聘|想做|求职|找工作|找)\s*[:：]?\s*/, '')
+    .replace(/(?:岗位|职位|岗|日常实习|实习生|实习|方向|工作)$/, '').trim());
+  return roles.filter(s => s.length >= 2 && s.length <= 24 && !COMMON_CITIES.includes(s) &&
+    !/^(?:优先|偏好|不|排除|拒绝|只要|技术栈|要求|熟悉|熟练|掌握|薪资|城市|地点|默认|期望|本科|硕士|全职|兼职|校招|社招|远程|20\d\d)|公司|实践|经验|薪|不限/.test(s));
 }
 
-function extractKeywords(text?: string): string[] {
-  if (!text) return [];
-  const found = new Set<string>();
-  const lower = text.toLowerCase();
+function extractKeywords(text = ''): string[] {
+  const roles = extractRoles(text);
+  const tokens = text.match(/[a-z][a-z0-9+#.]{1,24}/gi) ?? [];
+  return [...new Set([...roles, ...tokens].map(s => s.toLowerCase()))];
+}
 
-  // 1. 匹配已知高频技术与岗位关键词
-  for (const kw of KNOWN_TECH_KEYWORDS) {
-    if (lower.includes(kw.toLowerCase())) {
-      found.add(kw.toLowerCase());
-    }
-  }
-
-  // 2. 匹配英文单词标识符
-  const englishMatches = text.match(/[a-zA-Z0-9#+.]+/g) ?? [];
-  for (const m of englishMatches) {
-    if (m.length >= 2 && !COMMON_CITIES.includes(m)) {
-      found.add(m.toLowerCase());
-    }
-  }
-
-  return Array.from(found);
+export function buildSearchProfile(context: CoarseRankingContext) {
+  const pref = context.preference?.promptText ?? '';
+  const resume = context.resume as (Resume & { analysis?: {
+    direction: string; fitRoles: string[]; tags: string[]; fileName: string;
+  } }) | undefined;
+  const analysis = resume?.analysis;
+  const content = resume?.content ?? '';
+  const evidence = extractEvidence(content, analysis?.fileName);
+  const preferred = context.targetRole ? [context.targetRole] : extractRoles(pref);
+  const inferred = analysis && analysis.direction !== '待确认' ? [analysis.direction, ...analysis.fitRoles] : [];
+  const roles = [...preferred, ...evidence.roles, ...inferred].filter((role, index, all) =>
+    role.trim() && all.findIndex(other => other.toLowerCase().replace(/\s+/g, '') ===
+      role.toLowerCase().replace(/\s+/g, '')) === index).slice(0, 8);
+  // 保留正文高频词的位置，长短语标签不能挤掉短职位名的证据。
+  const terms = [...new Set([...evidence.terms.slice(0, 6), ...(analysis?.tags ?? []), ...evidence.terms])].slice(0, 32);
+  const education = content.split('\n').find(line => /本科|硕士|大学|学院/.test(line) && /20\d\d.*[-—–至].*20\d\d/.test(line));
+  const year = pref.match(/(20\d\d)\s*届/)?.[1] ?? education?.match(/[-—–至]+\s*(20\d\d)/)?.[1];
+  const keywords = roles.length ? roles : terms.slice(0, 4);
+  return { roles, terms, keywords, year, preference: pref, degree: content.match(/博士|硕士|本科|大专/)?.[0],
+    resumeVersion: resume?.version, preferenceVersion: context.preference?.version };
 }
 
 /**
@@ -120,6 +127,8 @@ export async function recallCandidates(
   if (requestedIds && requestedIds.length > 0) {
     const loaded = await Promise.all([...new Set(requestedIds)].map((id) => store.getJobById(id)));
     for (const job of loaded) addJob(job);
+    // 已核实的巡航批次不混入历史无关岗位。
+    if (task.payload.cruise) return [...candidateMap.values()];
   }
 
   const targetCompany = typeof task.payload.company === 'string' ? task.payload.company : undefined;
@@ -132,7 +141,7 @@ export async function recallCandidates(
   let preference: Preference | null = null;
   const prefStore = deps.store as unknown as PreferenceStorePort;
   if (typeof prefStore.getLatestPreference === 'function') {
-    preference = await prefStore.getLatestPreference();
+    preference = await prefStore.getLatestPreference() ?? null;
   }
 
   if (preference?.promptText && candidateMap.size < 200) {
@@ -155,11 +164,12 @@ export async function recallCandidates(
   let resume: Resume | null = null;
   const resStore = deps.store as unknown as ResumeStorePort;
   if (typeof resStore.getLatestResume === 'function') {
-    resume = await resStore.getLatestResume();
+    resume = await resStore.getLatestResume() ?? null;
   }
 
   if (resume?.content && candidateMap.size < 200) {
-    const resumeSkills = extractKeywords(resume.content);
+    const { roles, terms } = buildSearchProfile({ preference, resume });
+    const resumeSkills = [...roles, ...terms];
     for (const skill of resumeSkills.slice(0, 3)) {
       if (candidateMap.size >= 200) break;
       const skillJobs = await store.recallJobs({ keyword: skill, status: 'OPEN', limit: 50, offset: 0 });
@@ -174,6 +184,51 @@ export async function recallCandidates(
   }
 
   return Array.from(candidateMap.values()).slice(0, 200);
+}
+
+/** 目标职务、实际职责与申请资格分开计分。没有任何匹配证据时不给基础分。 */
+export function scoreJobMatch(job: Job, context: CoarseRankingContext): number {
+  const profile = context.profile ?? buildSearchProfile(context);
+  const { roles, terms, year, degree, preference } = profile;
+  const normalize = (s: string) => s.normalize('NFKC').toLowerCase().replace(/\s+/g, '');
+  const title = normalize(job.title);
+  const jd = normalize(job.text);
+  const mainTitle = title.replace(/[(【][^)】]*[)】]/g, '').split(/[-—|]/)[0] || title;
+  const includes = (text: string, token: string) => {
+    if (!/^[a-z]{2,}$/i.test(token)) return normalize(text).includes(normalize(token));
+    return new RegExp('(?:^|[^a-z])' + token + '(?:s)?(?:[^a-z]|$)', 'i').test(text);
+  };
+
+  let intent = 0;
+  for (const [i, role] of roles.entries()) {
+    const key = normalize(role);
+    const stem = key.replace(/(?:工程师|专员|助理|实习生|经理|人员|岗位)$/, '').replace(/(?:开发|研发)$/, '');
+    const occupationKey = key.replace(/实习生$/, '');
+    if (occupationKey.length < 2) continue;
+    const direct = mainTitle.includes(occupationKey);
+    const related = stem.length >= 2 && mainTitle.includes(stem) &&
+      !mainTitle.slice(mainTitle.indexOf(stem) + stem.length).match(/^(系统|平台|软件|工具|业务线)/);
+    const weight = i === 0 ? 1 : i < 4 ? 0.93 : 0.85;
+    intent = Math.max(intent, weight * (direct ? 65 : related ? 45 : title.includes(key) ? 24 : jd.includes(key) ? 12 : 0));
+  }
+  // 长短语与独立技能优先。同一个短词在多个位置出现只算一次。
+  const occupation = mainTitle.replace(/(?:日常)?(?:实习生|培训生|助理|专员|工程师|管培生|岗位|岗)$/, '');
+  const prominent = occupation.length >= 2 && terms.slice(0, 6).some(t => normalize(t) === occupation);
+  if (prominent && roles.length && !preference) intent = Math.max(intent, 48);
+  const hits = terms.filter(term => includes(job.title, term) || includes(job.text, term));
+  const evidence = hits.reduce((sum, term) => sum + (includes(job.title, term) ? 2 : 1) *
+    (term.length >= 4 ? 1.5 : 1), 0);
+  const ability = Math.round((roles.length ? 30 : 88) * (1 - Math.exp(-evidence / (roles.length ? 7 : 8))));
+  if (!intent && !ability) return 0;
+  const intern = /实习|intern/i.test(preference || roles[0] || '');
+  const internship = /实习|intern/i.test(title) || /日常实习/.test(jd);
+  const bonus = (intern && internship ? 4 : 0) + (job.company && preference.includes(job.company) ? 1 : 0);
+  const years: string[] = (title + jd).match(/20\d\d(?=届)/g) ?? [];
+  const excluded = (year && years.length && !years.includes(year) && !jd.includes(year) && !jd.includes('全体在校生')) ||
+    (degree === '本科' && /(?:硕士及以上|研究生及以上|博士学历|硕士研究生及以上)(?!优先)/.test(jd)) ||
+    (intern && /[2-9一二三四五]年(?:以上|及以上)?(?:相关)?(?:工作|开发)经验/.test(jd));
+  const score = Math.round(intent + ability + bonus);
+  return Math.min(excluded ? 25 : intern && !internship ? 58 : 100, score);
 }
 
 /**
@@ -196,7 +251,8 @@ export function computeCoarseScore(
     for (const kw of extractKeywords(context.preference.promptText)) keywordsSet.add(kw);
   }
   if (context.resume?.content) {
-    for (const kw of extractKeywords(context.resume.content)) keywordsSet.add(kw);
+    const profile = context.profile ?? buildSearchProfile(context);
+    for (const kw of [...profile.roles, ...profile.terms]) keywordsSet.add(kw.toLowerCase());
   }
 
   const keywords = Array.from(keywordsSet).slice(0, 10);
@@ -250,13 +306,13 @@ export function computeCoarseScore(
   const targetRole =
     context.criteria?.category ||
     context.targetRole ||
-    (context.preference?.promptText ? extractRoles(context.preference.promptText)[0] : undefined);
+    (context.profile ?? buildSearchProfile(context)).roles[0];
 
   let categoryScore = 80;
   if (targetRole) {
     const roleLower = targetRole.toLowerCase();
     const titleLower = job.title.toLowerCase();
-    const categoryLower = job.category?.toLowerCase() ?? '';
+    const categoryLower = job.categories?.join(' ').toLowerCase() ?? '';
     const textLower = job.text.toLowerCase();
 
     if (titleLower.includes(roleLower) || categoryLower.includes(roleLower)) {

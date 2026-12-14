@@ -9,8 +9,11 @@
   },
   "scripts": {
     "dev": "node scripts/dev.mjs",
-    "start": "node --env-file-if-exists=.env dist/server.cjs",
-    "start:schedulers": "node --env-file-if-exists=.env --import tsx apps/server/src/scheduler-process.ts",
+    "dev:api": "node scripts/dev.mjs --api-only",
+    "dev:main": "node --env-file-if-exists=.env --import tsx apps/server/src/agent-process.ts main",
+    "dev:background": "node --env-file-if-exists=.env --import tsx apps/server/src/agent-process.ts background",
+    "start": "node --env-file-if-exists=.env --import tsx apps/server/src/index.ts",
+    "start:schedulers": "pnpm start",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "test:unit": "vitest run packages/*/test/**/*.test.ts apps/*/test/**/*.test.ts",
@@ -33,9 +36,11 @@
     "hono": "4.13.11",
     "lucide-react": "1.48.0",
     "pdf-lib": "1.17.1",
+    "pdfjs-dist": "^6.5.438",
     "playwright-core": "1.63.0",
     "react": "19.3.0",
     "react-dom": "19.3.0",
+    "unpdf": "^3.1.0",
     "zod": "4.6.5"
   },
   "devDependencies": {

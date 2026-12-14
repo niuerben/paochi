@@ -3,6 +3,7 @@ import { base, date, id, known } from '../foundations/common.js';
 import { applicationUrlSchema } from './sources.js';
 
 export const jobSchema = base.extend({
+  matchScore: z.number().min(0).max(100).optional(),
   title: z.string().trim().min(1).max(200),
   company: z.string().trim().min(1).max(200),
   platformJobId: z.string().trim().min(1).optional(),

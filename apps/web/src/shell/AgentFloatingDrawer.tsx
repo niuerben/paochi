@@ -16,6 +16,7 @@ interface AgentFloatingDrawerProps {
   activeView: AgentDockView;
   heightPx: number;
   isDraggingJob: boolean;
+  isDraggingPdf?: boolean;
   isGenerating?: boolean;
   messages: AgentChatMessage[];
   tasks: AutonomousTaskItem[];
@@ -25,6 +26,7 @@ interface AgentFloatingDrawerProps {
   onHeightChange: (heightPx: number) => void;
   onSendMessage: (text: string) => void;
   onDropJobs: (jobIds: string[]) => void;
+  onDropPdfFile?: (file: File) => void;
   onSelectJob: (jobId: string) => void;
   onToggleTaskPause: (taskId: string) => void;
   onPrioritizeTask: (taskId: string) => void;
@@ -42,6 +44,7 @@ export function AgentFloatingDrawer({
   activeView,
   heightPx,
   isDraggingJob,
+  isDraggingPdf = false,
   isGenerating = false,
   messages,
   tasks,
@@ -51,6 +54,7 @@ export function AgentFloatingDrawer({
   onHeightChange,
   onSendMessage,
   onDropJobs,
+  onDropPdfFile,
   onSelectJob,
   onToggleTaskPause,
   onPrioritizeTask,
@@ -122,7 +126,7 @@ export function AgentFloatingDrawer({
     e.preventDefault();
     e.dataTransfer.dropEffect = 'copy';
     setDropActive(true);
-    if (snap === 'collapsed' && hoverExpandTimerRef.current === null) {
+    if (!isDraggingPdf && snap === 'collapsed' && hoverExpandTimerRef.current === null) {
       hoverExpandTimerRef.current = window.setTimeout(() => {
         onViewChange('chat');
         onSnapChange('expanded');
@@ -138,8 +142,23 @@ export function AgentFloatingDrawer({
 
   const handleDrop = (e: DragEvent<HTMLElement>) => {
     e.preventDefault();
+    e.stopPropagation();
     setDropActive(false);
     clearHoverTimer();
+
+    const files = e.dataTransfer.files;
+    if (files && files.length > 0) {
+      const pdfFile = Array.from(files).find(
+        (f) => f.type === 'application/pdf' || f.name.toLowerCase().endsWith('.pdf'),
+      );
+      if (pdfFile && onDropPdfFile) {
+        onViewChange('chat');
+        onSnapChange('expanded');
+        onDropPdfFile(pdfFile);
+        return;
+      }
+    }
+
     const raw = e.dataTransfer.getData('application/x-paochi-jobs');
     if (!raw) return;
     try {
@@ -254,23 +273,36 @@ export function AgentFloatingDrawer({
         }}
       >
         <div
-          className={`${isDraggingJob ? 'ms-fab-glow' : ''} ${dropActive ? 'ms-drop-active' : ''}`}
+          className={`${isDraggingJob || isDraggingPdf ? 'ms-fab-glow' : ''} ${dropActive ? 'ms-drop-active' : ''}`}
           style={{
             pointerEvents: 'auto',
+            position: 'relative',
+            zIndex: isDraggingPdf ? 65 : undefined,
             width: 'min(680px, calc(100% - 48px))',
-            height: '48px',
-            padding: '0 8px 0 14px',
+            height: isDraggingPdf ? '68px' : '48px',
+            padding: '0 12px 0 16px',
             borderRadius: '9999px',
-            backgroundColor: 'rgba(255, 255, 255, 0.94)',
+            backgroundColor: 'rgba(255, 255, 255, 0.96)',
             backdropFilter: 'blur(16px)',
-            border: `1px solid ${mistySkyTokens.dividerColor}`,
-            boxShadow: '0 8px 26px rgba(51, 65, 85, 0.1)',
+            border: isDraggingPdf
+              ? `2px dashed ${mistySkyTokens.accentColor}`
+              : `1px solid ${mistySkyTokens.dividerColor}`,
+            boxShadow: isDraggingPdf
+              ? '0 12px 36px rgba(91, 130, 184, 0.24)'
+              : '0 8px 26px rgba(51, 65, 85, 0.1)',
             display: 'flex',
             alignItems: 'center',
+            justifyContent: isDraggingPdf ? 'center' : undefined,
             gap: '10px',
             transition: `all 200ms ${MISTY_SKY_EASING}`,
           }}
         >
+          {isDraggingPdf ? (
+            <span style={{ fontSize: '13px', fontWeight: 600, color: mistySkyTokens.accentColor }}>
+              松手上传至简历库并开始 AI 解析
+            </span>
+          ) : (
+            <>
           <span
             style={{
               width: '28px',
@@ -350,6 +382,8 @@ export function AgentFloatingDrawer({
           >
             <ArrowUp size={15} />
           </button>
+            </>
+          )}
         </div>
       </div>
     );

@@ -17,6 +17,7 @@ export async function webSearch(input: WebSearchInput, optionsParam?: WebSearchO
     const options = webSearchInputSchema.parse(input);
     const store = optionsParam?.companyStore;
 
+    const directory = store as (typeof store & { markCompanySearched?: (id: string) => Promise<void> });
     // 1. 尝试提取搜索词中的目标企业，执行本地前置拦截 (Fast-Path)
     if (store) {
       const cleanedTarget = options.query
@@ -113,6 +114,10 @@ export async function webSearch(input: WebSearchInput, optionsParam?: WebSearchO
             results,
           });
         }
+        if (matchedCompany.lastSearchedAt && Date.now() - Date.parse(matchedCompany.lastSearchedAt) < 86400000) {
+          return { status: 'SUCCESS', query: options.query, results: [], total: 0 };
+        }
+        await directory?.markCompanySearched?.(matchedCompany.id);
       }
     }
 
@@ -246,13 +251,14 @@ export async function webSearch(input: WebSearchInput, optionsParam?: WebSearchO
         if (detectedName && detectedName.length <= 50) {
           try {
             const isCampus = /campus|校招|实习|trainee|intern/i.test(options.query + top.url + top.title);
-            await store.registerCompany({
+            const registered = await store.registerCompany({
               name: detectedName,
               aliases: [detectedName],
               campusUrl: isCampus ? top.url : undefined,
               socialUrl: !isCampus ? top.url : undefined,
               status: 'CANDIDATE',
             });
+            await directory?.markCompanySearched?.(registered.id);
           } catch {
             // 忽略注册异常，保证搜索流程不受阻碍
           }
@@ -294,8 +300,9 @@ export function getJobIdentity(job: RawDiscoveredJob, sourceUrl: string): string
   return JSON.stringify([company, 'title', fingerprint(job.title.normalize('NFKC').trim().replace(/\s+/g, ' '))]);
 }
 
-function extractionId(taskId: string, pageRef: string, snapshotRef: string, mapping: JobExtraction): string {
-  const hex = fingerprint(JSON.stringify([taskId, pageRef, snapshotRef, mapping]));
+function extractionId(taskId: string, pageRef: string, snapshotRef: string, mapping: JobExtraction,
+  nextPageSelector?: string, maxPages = 20): string {
+  const hex = fingerprint(JSON.stringify([taskId, pageRef, snapshotRef, mapping, nextPageSelector?.trim() ?? '', maxPages]));
   return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-4${hex.slice(13, 16)}-8${hex.slice(17, 20)}-${hex.slice(20, 32)}`;
 }
 
@@ -374,10 +381,10 @@ async function extractBatch(session: Session, pageRef: string, snapshotRef: stri
 
   const sourceUrl = session.snapshotUrl || initialExtracted.url;
   const allRows: typeof initialExtracted.rows = [...initialExtracted.rows];
-  const seenRowSignatures = new Set(allRows.map(r => JSON.stringify(r.values)));
+  const seenRowSignatures = new Set(allRows.map(r => r.values.platformJobId || r.values.url || r.values.title));
 
   // 如果指定了 nextPageSelector 或页面存在通用翻页器，自动在底层连续翻页抓取
-  let effectiveNextSelector = nextPageSelector;
+  let effectiveNextSelector = nextPageSelector?.trim();
   if (effectiveNextSelector && !(await session.page.locator(effectiveNextSelector).first().isVisible().catch(() => false))) {
     effectiveNextSelector = undefined;
   }
@@ -409,9 +416,11 @@ async function extractBatch(session: Session, pageRef: string, snapshotRef: stri
     } catch {}
   }
 
+  let currentPage = 1;
   if (effectiveNextSelector) {
-    let currentPage = 1;
-    while (currentPage < maxPages) {
+    // 给本轮留出回执时间。长列表下一次可以从当前页继续读取。
+    const until = Date.now() + 45_000;
+    while (currentPage < maxPages && Date.now() < until) {
       const canProceed = await session.page.evaluate((selector) => {
         const btn = document.querySelector<HTMLElement>(selector);
         if (!btn) return false;
@@ -426,8 +435,12 @@ async function extractBatch(session: Session, pageRef: string, snapshotRef: stri
 
       try {
         const prevCount = allRows.length;
+        // 招聘助手的新手引导会挡住翻页按钮，仅关闭明确可跳过的引导。
+        if (await session.page.locator('.hire-ai-assistant-guide-cn-mask').first().isVisible()) {
+          await session.page.getByText('稍后再说', { exact: true }).first().click({ timeout: 2000 });
+        }
         const nextElement = session.page.locator(effectiveNextSelector).first();
-        await nextElement.scrollIntoViewIfNeeded().catch(() => {});
+        await nextElement.scrollIntoViewIfNeeded({ timeout: 2500 });
         await nextElement.click({ timeout: 2500 });
 
         await session.page.waitForTimeout(300);
@@ -440,8 +453,8 @@ async function extractBatch(session: Session, pageRef: string, snapshotRef: stri
 
         let nextPageData = await readPageRows();
         const startWait = Date.now();
-        while (Date.now() - startWait < 4500) {
-          const hasNew = nextPageData.rows.some(r => !seenRowSignatures.has(JSON.stringify(r.values)));
+        while (Date.now() - startWait < 12000) {
+          const hasNew = nextPageData.rows.some(r => !seenRowSignatures.has(r.values.platformJobId || r.values.url || r.values.title));
           if (hasNew) break;
           await session.page.waitForTimeout(350);
           nextPageData = await readPageRows();
@@ -449,7 +462,7 @@ async function extractBatch(session: Session, pageRef: string, snapshotRef: stri
 
         let addedThisPage = 0;
         for (const row of nextPageData.rows) {
-          const sig = JSON.stringify(row.values);
+          const sig = row.values.platformJobId || row.values.url || row.values.title;
           if (!seenRowSignatures.has(sig)) {
             seenRowSignatures.add(sig);
             allRows.push(row);
@@ -474,14 +487,28 @@ async function extractBatch(session: Session, pageRef: string, snapshotRef: stri
     } else jobs.push(parsed.data);
   }
   const now = new Date().toISOString();
-  const batch = jobBatchSchema.parse({ id: extractionId(context.taskId, pageRef, snapshotRef, mapping), version: 1, createdAt: now, updatedAt: now,
+  const batch = jobBatchSchema.parse({ id: extractionId(context.taskId, pageRef, snapshotRef, mapping, nextPageSelector, maxPages), version: 1, createdAt: now, updatedAt: now,
     taskId: context.taskId, sourceUrl, company: mapping.company, jobs,
     matchedCount: allRows.length, rejectedCount: errors.length, errors });
   await context.store.saveJobBatch(batch, context.owner);
   session.taskId = context.taskId;
   session.snapshotUrl = session.page.url();
   clearTimeout(session.timer);
-  return batchResult(batch, pageRef, snapshotRef);
+  const receipt = batchResult(batch, pageRef, snapshotRef);
+  if (currentPage > 1 && effectiveNextSelector && receipt.status === 'SUCCESS') {
+    const next = session.page.locator(effectiveNextSelector).first();
+    if (await next.isVisible().catch(() => false) && await next.evaluate(el =>
+      !el.hasAttribute('disabled') && el.getAttribute('aria-disabled') !== 'true' &&
+      !/\b(?:disabled|is-disabled)\b/i.test(el.className)).catch(() => false)) {
+      // 分段采集必须给下一段新快照；原请求重放仍取同一份回执。
+      const latest = await captureSnapshot(session, pageRef).catch(() => undefined);
+      if (latest?.status === 'SUCCESS') {
+        return { ...latest, batch: receipt.batch, truncated: true,
+          text: '仍有下一页。请用本次新 snapshotRef 继续 EXTRACT，导出时按岗位去重。\n' + latest.text };
+      }
+    }
+  }
+  return receipt;
 }
 
 async function releaseSession(pageRef: string): Promise<void> {
@@ -760,7 +787,7 @@ export async function getJobPage(input: GetJobPageInput, batchContext?: BatchCon
     const options = getJobPageInputSchema.parse(candidate);
     if (options.action === 'EXTRACT' && batchContext) {
       const saved = await batchContext.store.getJobBatch(batchContext.taskId,
-        extractionId(batchContext.taskId, options.pageRef, options.snapshotRef, options.mapping));
+        extractionId(batchContext.taskId, options.pageRef, options.snapshotRef, options.mapping, options.nextPageSelector, options.maxPages));
       if (saved) return batchResult(saved, options.pageRef, options.snapshotRef);
     }
     let forbidden = false;

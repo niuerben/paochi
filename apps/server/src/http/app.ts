@@ -1,6 +1,9 @@
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
+import { existsSync, mkdirSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs';
+import { join, resolve } from 'node:path';
 import { Hono } from 'hono';
 import {
+  SYSTEM_BACKGROUND_SESSION_ID,
   authCredentialsInput,
   cruiseSettingsUpdateInput,
   cruiseTriggerInput,
@@ -8,6 +11,8 @@ import {
   importJobInput,
   messageInput,
   modelConfigurationInput,
+  resumeCompareInput,
+  resumeReorderInput,
   updatePreferenceInput,
   updateResumeInput,
   type CompanyDirectory,
@@ -16,18 +21,29 @@ import {
   type ModelPort as ModelPortContract,
   type Session,
 } from '@paochi/contracts';
+import { buildSearchProfile, scoreJobMatch } from '../../../../packages/agent/src/recommendation.js';
 import { MainAgent } from '../../../../packages/agent/src/runtime.js';
 import { SqliteStore } from '../../../../packages/infrastructure/src/store.js';
 import { ModelPort } from '../../../../packages/infrastructure/src/model.js';
+import { analyzeResumeContent, compareTwoResumes, extractPdfText } from '../../../../packages/infrastructure/src/resume-analyzer.js';
 import { BackgroundScheduler, DefaultTaskGenerator } from '../scheduler.js';
 import { createServerLogger, type ServerLogger } from '../logger.js';
+import type { AgentRequest } from '../agent-process.js';
 
 export interface ServerAppOptions {
   store: SqliteStore;
+  agents?: {
+    dispatchAgentRequest(request: Omit<AgentRequest, 'id'>): Promise<Response>;
+    stopUserAgents(userId: string): Promise<void>;
+  };
+  /** Only supplied by the private worker channel, never by HTTP headers. */
+  agentUser?: { id: string; username: string };
+  startedAt?: number;
   model?: (ModelPortContract & { configured?: boolean }) | null;
   modelConfig?: ModelConfiguration;
   env?: Record<string, string | undefined>;
   logger?: ServerLogger;
+  resumeDir?: string;
   cruiseCooldownMs?: number;
   nowProvider?: () => number;
   enableLiveSearch?: boolean;
@@ -56,6 +72,7 @@ export function createServerApp(options: ServerAppOptions) {
   const injectedModel: (ModelPortContract & { configured?: boolean }) | null = options.model ?? null;
   let envModel: (ModelPortContract & { configured?: boolean }) | null = null;
   const activeCruiseUsers = new Set<string>();
+
 
   const buildModelFromConfig = (cfg: ModelConfiguration) =>
     Object.assign(
@@ -103,6 +120,7 @@ export function createServerApp(options: ServerAppOptions) {
     `${SESSION_COOKIE_NAME}=${encodeURIComponent(token)}; HttpOnly; SameSite=Lax; Path=/; Max-Age=${maxAgeSec}`;
 
   const resolveUser = (cookieHeader?: string): { id: string; username: string } => {
+    if (options.agentUser) return options.agentUser;
     const token = readSessionCookie(cookieHeader);
     if (!token) return { id: GUEST_USER_ID, username: 'guest' };
     const user = store.getUserBySessionToken(token);
@@ -160,6 +178,17 @@ export function createServerApp(options: ServerAppOptions) {
 
   app.use('/api/v1/*', async (c, next) => {
     const start = Date.now();
+    if (options.agents && c.req.method === 'POST' && [
+      '/api/v1/sessions/messages', '/api/v1/cruise/trigger', '/api/v1/resumes/upload', '/api/v1/resumes/compare',
+    ].includes(c.req.path)) {
+      const user = resolveUser(c.req.header('cookie'));
+      if (user.id === GUEST_USER_ID) return c.json(fail('UNAUTHENTICATED', '请先登录'), 401);
+      const body = Buffer.from(await c.req.arrayBuffer());
+      if (resolveUserId(c.req.header('cookie')) !== user.id) return c.json(fail('UNAUTHENTICATED', '请先登录'), 401);
+      return options.agents.dispatchAgentRequest({
+        user, path: c.req.path, body, contentType: c.req.header('content-type') ?? 'application/json',
+      });
+    }
     await next();
     const path = c.req.path;
     if (path === '/api/v1/sync' && c.res.status === 200) {
@@ -209,10 +238,15 @@ export function createServerApp(options: ServerAppOptions) {
     return c.json(ok({ user }));
   });
 
-  app.post('/api/v1/auth/logout', (c) => {
+  app.post('/api/v1/auth/logout', async (c) => {
     const token = readSessionCookie(c.req.header('cookie'));
     if (token) {
-      store.deleteUserSession(token);
+      const user = store.getUserBySessionToken(token);
+      if (user) {
+        store.revokeUserSessions(user.id);
+        if (options.agents) await options.agents.stopUserAgents(user.id);
+        else store.cancelUserTasks(user.id);
+      }
     }
     c.header('Set-Cookie', buildSessionCookie('', 0));
     return c.json(ok({ loggedOut: true as const }));
@@ -243,7 +277,8 @@ export function createServerApp(options: ServerAppOptions) {
       store.listAllMessages(200, userId),
       store.listTasksByUser(userId, 100),
     ]);
-    const jobs = rawJobs;
+    const profile = buildSearchProfile({ preference: pref, resume: res });
+    const jobs = rawJobs.map(job => ({ ...job, matchScore: scoreJobMatch(job, { profile }) }));
 
     const fallbackPref = {
       id: DEFAULT_PREF_ID,
@@ -604,6 +639,10 @@ export function createServerApp(options: ServerAppOptions) {
     const keyword = c.req.query('keyword') ?? '';
     const limit = Number(c.req.query('limit') ?? 20);
     const offset = Number(c.req.query('offset') ?? 0);
+    const [preference, resume] = await Promise.all([
+      store.getLatestPreference(user.id), store.getLatestResume(user.id),
+    ]);
+    const profile = buildSearchProfile({ preference, resume });
     const page = await store.recallJobsPage(
       {
         status,
@@ -612,6 +651,7 @@ export function createServerApp(options: ServerAppOptions) {
         offset: Number.isFinite(offset) ? offset : 0,
       },
       user.id,
+      job => scoreJobMatch(job, { profile }),
     );
     return c.json(ok(page));
   });
@@ -650,36 +690,68 @@ export function createServerApp(options: ServerAppOptions) {
 
   const runUserCruise = async (userId: string, model: ModelPortContract, company?: CompanyDirectory) => {
     const scoped = store.forUser(userId);
-    const pending = (await store.listTasksByUser(userId)).reverse().find(t => t.payload.cruise &&
+    const primary = scoped.listResumeLibrary()[0];
+    // 旧规则的输出可通过固定摘要识别，仅在首次巡航时重新分析一次。
+    if (primary && /工程定位偏向|已完成简历内容解析/.test(primary.summary)) {
+      const analysis = await analyzeResumeContent(primary, model);
+      if (!store.hasActiveSession(userId)) throw new Error('SESSION_ENDED');
+      store.refreshResumeAnalysis(userId, primary.id, analysis);
+    }
+    const history = await store.listTasksByUser(userId, 2000);
+    if (history.some(t => t.payload.cruise && t.status === 'RUNNING' && Date.parse(t.leaseUntil ?? '') > Date.now())) {
+      return { pushedCount: 0, skippedCompanies: [], deferredQuietMode: false, locked: true };
+    }
+    const pending = history.filter(t => t.payload.cruise &&
       (t.status === 'QUEUED' || t.status === 'RUNNING' && Date.parse(t.leaseUntil ?? '') <= Date.now()));
-    const scheduler = new BackgroundScheduler({ store: scoped, model });
-    if (pending?.type === 'RECOMMEND_JOB') {
-      await scheduler.step();
-      const updated = await store.getTask(pending.id);
-      if (updated) await store.appendEvent({ type: 'task.updated', entityKind: 'task', entityId: updated.id,
-        version: updated.version, data: updated, userId });
+    // 旧版搜索超时可能留下无推荐任务的已入库岗位，先按当前主简历补评。
+    if (!pending.some(t => t.type === 'RECOMMEND_JOB')) {
+      const profile = buildSearchProfile({ preference: await scoped.getLatestPreference(), resume: await scoped.getLatestResume() });
+      const known = await scoped.listRecommendations({ includeDismissed: true });
+      if (profile.keywords.length && known.filter(r => r.status === 'PENDING' || r.status === 'VIEWED').length < 3) {
+        const seen = new Set(known.map(r => r.jobId));
+        for (const task of history) {
+          if (task.type !== 'RECOMMEND_JOB' || task.status !== 'SUCCEEDED' || !Array.isArray(task.payload.jobIds)) continue;
+          const prior = task.payload.profile as typeof profile | undefined;
+          if (prior?.resumeVersion === profile.resumeVersion && prior?.preferenceVersion === profile.preferenceVersion) {
+            for (const id of task.payload.jobIds) if (typeof id === 'string') seen.add(id);
+          }
+        }
+        const page = await store.recallJobsPage({ status: 'OPEN', limit: 10 }, userId,
+          job => seen.has(job.id) || job.sourceId !== 'search' ? 0 : scoreJobMatch(job, { profile }));
+        const jobIds = page.items.filter(job => (job.matchScore ?? 0) >= 60).map(job => job.id);
+        if (jobIds.length) {
+          const digest = createHash('sha256').update(JSON.stringify([userId, profile, jobIds])).digest('hex');
+          const prior = history.find(t => t.dedupeKey.startsWith('resume_match_' + digest));
+          if (!prior || prior.status === 'CANCELLED') {
+            pending.push(await scoped.createTask({
+              type: 'RECOMMEND_JOB', sessionId: SYSTEM_BACKGROUND_SESSION_ID, reason: '按当前简历补评已核实岗位',
+              payload: { cruise: true, profile, jobIds },
+              dedupeKey: 'resume_match_' + digest + (prior ? '_' + prior.id : ''),
+            }));
+          }
+        }
+      }
+    }
+    // 最多保留两家公司轮换，优先处理待评估岗位。
+    const searches = pending.filter(t => t.type === 'SEARCH_JOB');
+    if (company && searches.length < 2 && !pending.some(t => t.type === 'RECOMMEND_JOB') &&
+        !searches.some(t => t.payload.company === company.name)) {
+      await new DefaultTaskGenerator(scoped).generateDefaultSearchTask(company, userId);
+    } else if (!pending.length) {
       return { pushedCount: 0, skippedCompanies: [], deferredQuietMode: false };
     }
-    if (pending && typeof pending.payload.company === 'string') {
-      company = await scoped.lookupCompany(pending.payload.company);
-    }
-    if (!company) return { pushedCount: 0, skippedCompanies: [], deferredQuietMode: false };
-    const task = pending ?? await new DefaultTaskGenerator(scoped).generateDefaultSearchTask(company, userId);
-    await scheduler.step();
-    const current = (await store.getTask(task.id))!;
-    const success = current.status === 'SUCCEEDED';
-    if (success) await store.markCompanySearched(company.id, new Date().toISOString());
-    await store.appendEvent({ type: 'task.updated', entityKind: 'task', entityId: task.id,
+    const scheduler = new BackgroundScheduler({ store: scoped, model });
+    const current = await scheduler.step();
+    if (!current) return { pushedCount: 0, skippedCompanies: [], deferredQuietMode: false };
+    await store.appendEvent({ type: 'task.updated', entityKind: 'task', entityId: current.id,
       version: current.version, data: current, userId });
-    logger.log('CRUISE', company.name, userId + ' ' + current.status + ' imported=' + (current.payload.importedCount ?? 0));
-    if (!success) return { pushedCount: 0, skippedCompanies: [company.name + ' ' + current.status], deferredQuietMode: false };
-    await scheduler.step();
-    const recs = await scoped.listRecommendations({ includeDismissed: true });
-    const follow = (await store.listTasksByUser(userId)).find(t => t.payload.sourceTaskId === task.id);
-    const pushedCount = recs.filter(r => r.taskId === follow?.id).length;
-    if (follow) await store.appendEvent({ type: 'task.updated', entityKind: 'task', entityId: follow.id,
-      version: follow.version, data: follow, userId });
-    return { pushedCount, skippedCompanies: [], deferredQuietMode: false };
+    const name = String(current.payload.company ?? current.type);
+    logger.log('CRUISE', name, userId + ' ' + current.status + ' imported=' + (current.payload.importedCount ?? 0)
+      + (current.error ? ' ' + current.error : ''));
+    const pushedCount = current.type === 'RECOMMEND_JOB'
+      ? (await scoped.listRecommendations()).filter(r => r.taskId === current.id).length : 0;
+    return { pushedCount, skippedCompanies: current.status === 'SUCCEEDED' ? [] : [name + ' ' + current.status],
+      deferredQuietMode: false };
   };
 
   app.post('/api/v1/cruise/trigger', async (c) => {
@@ -719,14 +791,38 @@ export function createServerApp(options: ServerAppOptions) {
       );
       const cooldownMs = options.cruiseCooldownMs ?? 0;
 
-      // 零噪声产出流：预检是否有到期企业，全员冷却中时不建空任务
-      const firstDueCompany = await store.getNextCompanyToSearch(cooldownMs, nowMs);
       if (options.enableLiveSearch && !options.cruiseCrawler) {
-        const company = firstDueCompany ?? (reason === 'SCHEDULED' ? undefined : await store.getNextCompanyToSearch());
         const model = resolveModelForUser(user.id, user.username);
         if (!model) return c.json(ok({ pushedCount: 0, skippedCompanies: ['请配置模型'], deferredQuietMode: false }));
+        // 公司表只共享招聘入口，查岗间隔由当前用户的巡航记录决定。
+        const since = nowMs - (options.cruiseCooldownMs ?? 86400000);
+        const profile = buildSearchProfile({ preference: await store.getLatestPreference(user.id),
+          resume: await store.getLatestResume(user.id) });
+        const checked = new Set<string>();
+        for (const task of await store.listTasksByUser(user.id, 2000)) {
+          if (task.type !== 'SEARCH_JOB' || !task.payload.cruise || task.status === 'CANCELLED' ||
+            Date.parse(task.updatedAt) < since) continue;
+          const previous = task.payload.profile as typeof profile | undefined;
+          if (profile.keywords.length && (!previous || previous.preferenceVersion !== profile.preferenceVersion ||
+            previous.resumeVersion !== profile.resumeVersion)) continue;
+          if (typeof task.payload.company === 'string') checked.add(task.payload.company);
+        }
+        const pref = profile.preference.toLowerCase();
+        const internship = /实习|intern/i.test(pref || profile.roles[0] || '');
+        const relevant = new Set<string>();
+        if (profile.keywords.length) {
+          const previousJobs = await store.recallJobs({ status: 'OPEN', limit: 100, offset: 0 }, user.id);
+          for (const job of previousJobs) if (scoreJobMatch(job, { profile }) >= 60) relevant.add(job.company);
+        }
+        const companies = (await store.listCompanies(1000)).filter(item => item.status === 'VERIFIED' && !checked.has(item.name));
+        const company = companies.sort((a, b) =>
+          Number(pref.includes(b.name.toLowerCase())) - Number(pref.includes(a.name.toLowerCase())) ||
+          Number(relevant.has(b.name)) - Number(relevant.has(a.name)) ||
+          Number(!!b.internshipUrl && internship) - Number(!!a.internshipUrl && internship) ||
+          (a.lastSearchedAt ?? '').localeCompare(b.lastSearchedAt ?? ''))[0];
         return c.json(ok(await runUserCruise(user.id, model, company)));
       }
+      const firstDueCompany = await store.getNextCompanyToSearch(cooldownMs, nowMs);
       if (!firstDueCompany && reason === 'SCHEDULED') {
         return c.json(ok({ pushedCount: 0, skippedCompanies: [], deferredQuietMode: false }));
       }
@@ -906,7 +1002,7 @@ export function createServerApp(options: ServerAppOptions) {
     if (user.id === GUEST_USER_ID) {
       return c.json(ok([]));
     }
-    const recs = await store.listRecommendations({}, user.id);
+    const recs = (await store.listRecommendations({}, user.id)).filter(rec => rec.status !== 'ACHIEVED');
     const enriched = await Promise.all(
       recs.map(async (rec) => {
         const job = await store.getJobById(rec.jobId, user.id);
@@ -982,6 +1078,192 @@ export function createServerApp(options: ServerAppOptions) {
         preference: pref,
       }),
     );
+  });
+
+  const resumeBaseDir = options.resumeDir ?? resolve('data/resumes');
+  const sanitizeResumeItem = (item: ReturnType<SqliteStore['listResumeLibrary']>[number]) => {
+    const { pdfPath: _pdfPath, ...publicItem } = item;
+    return publicItem;
+  };
+
+  app.get('/api/v1/resumes', (c) => {
+    const user = resolveUser(c.req.header('cookie'));
+    if (user.id === GUEST_USER_ID) {
+      return c.json(ok([]));
+    }
+    return c.json(ok(store.listResumeLibrary(user.id).map(sanitizeResumeItem)));
+  });
+
+  app.post('/api/v1/resumes/upload', async (c) => {
+    const user = resolveUser(c.req.header('cookie'));
+    if (user.id === GUEST_USER_ID) {
+      return c.json(fail('UNAUTHENTICATED', '请先登录后再上传简历'), 401);
+    }
+
+    const contentType = c.req.header('content-type') ?? '';
+    let fileName = 'resume.pdf';
+    let pdfBuffer: Uint8Array | null = null;
+    let extractedText = '';
+    let fileSizeBytes = 0;
+
+    if (contentType.includes('multipart/form-data')) {
+      const formData = await c.req.formData().catch(() => null);
+      const file = formData?.get('file');
+      if (!file || typeof file === 'string') {
+        return c.json(fail('INVALID_INPUT', '请上传有效的 PDF 简历文件'), 400);
+      }
+      fileName = file.name || 'resume.pdf';
+      const arrBuf = await file.arrayBuffer();
+      pdfBuffer = new Uint8Array(arrBuf);
+      fileSizeBytes = pdfBuffer.byteLength;
+      if (fileSizeBytes === 0 || fileSizeBytes > 15 * 1024 * 1024) {
+        return c.json(fail('INVALID_INPUT', 'PDF 文件大小需在 1B 至 15MB 之间'), 400);
+      }
+      extractedText = await extractPdfText(pdfBuffer);
+    } else {
+      const body = (await c.req.json().catch(() => null)) as {
+        fileName?: string;
+        content?: string;
+        pdfBase64?: string;
+      } | null;
+      if (!body || (!body.pdfBase64 && !body.content?.trim())) {
+        return c.json(fail('INVALID_INPUT', '请提供 PDF 文件或简历文本'), 400);
+      }
+      fileName = (body.fileName || 'resume.pdf').trim();
+      if (body.pdfBase64) {
+        pdfBuffer = new Uint8Array(Buffer.from(body.pdfBase64, 'base64'));
+        fileSizeBytes = pdfBuffer.byteLength;
+        extractedText = body.content?.trim() || (await extractPdfText(pdfBuffer));
+      } else {
+        extractedText = body.content!.trim();
+        fileSizeBytes = Buffer.byteLength(extractedText, 'utf8');
+      }
+    }
+
+    const resumeId = randomUUID();
+    let pdfPath: string | undefined;
+    if (pdfBuffer) {
+      const userDir = join(resumeBaseDir, user.id);
+      mkdirSync(userDir, { recursive: true });
+      pdfPath = join(userDir, `${resumeId}.pdf`);
+      writeFileSync(pdfPath, pdfBuffer);
+    }
+
+    const userModel = resolveModelForUser(user.id, user.username);
+    logger.log('MODEL', `分析上传简历 ${fileName}`, `user=${user.username} bytes=${fileSizeBytes}`);
+    const analysis = await analyzeResumeContent(
+      { fileName, content: extractedText || fileName },
+      userModel,
+    );
+
+    const saved = await store.addResumeLibraryItem(
+      {
+        id: resumeId,
+        fileName,
+        fileSizeBytes,
+        pdfPath,
+        direction: analysis.direction,
+        score: analysis.score,
+        summary: analysis.summary,
+        fitRoles: analysis.fitRoles,
+        targetCompanies: analysis.targetCompanies,
+        tags: analysis.tags,
+        content: extractedText || `${fileName}\n${analysis.summary}`,
+        makePrimary: true,
+      },
+      user.id,
+    );
+
+    return c.json(ok(sanitizeResumeItem(saved)));
+  });
+
+  app.get('/api/v1/resumes/:id/pdf', (c) => {
+    const user = resolveUser(c.req.header('cookie'));
+    if (user.id === GUEST_USER_ID) {
+      return c.json(fail('UNAUTHENTICATED', '请先登录'), 401);
+    }
+    const item = store.getResumeLibraryItem(c.req.param('id'), user.id);
+    if (!item || !item.pdfPath || !existsSync(item.pdfPath)) {
+      return c.json(fail('NOT_FOUND', '未找到对应 PDF 原件'), 404);
+    }
+    const data = readFileSync(item.pdfPath);
+    return new Response(data, {
+      status: 200,
+      headers: {
+        'Content-Type': 'application/pdf',
+        'Content-Disposition': `inline; filename*=UTF-8''${encodeURIComponent(item.fileName)}`,
+        'Cache-Control': 'private, max-age=60',
+      },
+    });
+  });
+
+  app.post('/api/v1/resumes/reorder', async (c) => {
+    const user = resolveUser(c.req.header('cookie'));
+    if (user.id === GUEST_USER_ID) {
+      return c.json(fail('UNAUTHENTICATED', '请先登录'), 401);
+    }
+    const body = await c.req.json().catch(() => null);
+    const parsed = resumeReorderInput.safeParse(body);
+    if (!parsed.success) {
+      return c.json(fail('INVALID_INPUT', '排序参数无效'), 400);
+    }
+    const updated = await store.reorderResumeLibrary(parsed.data.orderedIds, user.id);
+    return c.json(ok(updated.map(sanitizeResumeItem)));
+  });
+
+  app.post('/api/v1/resumes/:id/primary', async (c) => {
+    const user = resolveUser(c.req.header('cookie'));
+    if (user.id === GUEST_USER_ID) {
+      return c.json(fail('UNAUTHENTICATED', '请先登录'), 401);
+    }
+    try {
+      const updated = await store.setPrimaryResume(c.req.param('id'), user.id);
+      return c.json(ok(updated.map(sanitizeResumeItem)));
+    } catch {
+      return c.json(fail('NOT_FOUND', '未找到该简历'), 404);
+    }
+  });
+
+  app.delete('/api/v1/resumes/:id', async (c) => {
+    const user = resolveUser(c.req.header('cookie'));
+    if (user.id === GUEST_USER_ID) {
+      return c.json(fail('UNAUTHENTICATED', '请先登录'), 401);
+    }
+    const res = await store.deleteResumeLibraryItem(c.req.param('id'), user.id);
+    if (!res.deleted) {
+      return c.json(fail('NOT_FOUND', '未找到该简历'), 404);
+    }
+    if (res.pdfPath && existsSync(res.pdfPath)) {
+      try {
+        unlinkSync(res.pdfPath);
+      } catch {
+        // Ignore file unlink errors
+      }
+    }
+    return c.json(ok({ deleted: true as const, resumes: res.resumes.map(sanitizeResumeItem) }));
+  });
+
+  app.post('/api/v1/resumes/compare', async (c) => {
+    const user = resolveUser(c.req.header('cookie'));
+    if (user.id === GUEST_USER_ID) {
+      return c.json(fail('UNAUTHENTICATED', '请先登录'), 401);
+    }
+    const body = await c.req.json().catch(() => null);
+    const parsed = resumeCompareInput.safeParse(body);
+    if (!parsed.success) {
+      return c.json(fail('INVALID_INPUT', '请选择两份有效简历进行对比'), 400);
+    }
+    const [idA, idB] = parsed.data.resumeIds;
+    const itemA = store.getResumeLibraryItem(idA, user.id);
+    const itemB = store.getResumeLibraryItem(idB, user.id);
+    if (!itemA || !itemB) {
+      return c.json(fail('NOT_FOUND', '对比简历不存在'), 404);
+    }
+    const pubA = sanitizeResumeItem(itemA);
+    const pubB = sanitizeResumeItem(itemB);
+    const userModel = resolveModelForUser(user.id, user.username);
+    const comparison = await compareTwoResumes(pubA, pubB, userModel);
+    return c.json(ok({ resumeA: pubA, resumeB: pubB, ...comparison }));
   });
 
   return app;

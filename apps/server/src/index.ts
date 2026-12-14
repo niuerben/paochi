@@ -1,6 +1,7 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { serve } from '@hono/node-server';
+import { startAgentProcesses } from './scheduler-process.js';
 import { SqliteStore } from '../../../packages/infrastructure/src/store.js';
 import { createServerApp } from './http/app.js';
 import { createServerLogger } from './logger.js';
@@ -26,45 +27,31 @@ const dbPath = process.env.PAOCHI_DB_PATH ?? 'data/app.sqlite';
 const store = new SqliteStore(dbPath);
 
 const logger = createServerLogger({ logFilePath: resolve('logs/server.log') });
-const app = createServerApp({
-  store,
-  env: process.env,
-  logger,
-  enableLiveSearch: true,
-  cruiseCooldownMs: 24 * 60 * 60 * 1000,
-});
+const apiOnly = process.argv.includes('--api-only');
+const agents = await startAgentProcesses(store, apiOnly);
+const app = createServerApp({ store, env: process.env, logger, agents });
 
 const runScheduledCruiseForActiveUsers = async () => {
-  try {
-    const users = store.listUsers();
-    for (const u of users) {
-      const settings = await store.getCruiseSettings(u.id);
-      if (!settings.enabled || !settings.scheduledSearch) continue;
-      const session = store.createUserSession(u.id);
-      try {
-        await app.request('/api/v1/cruise/trigger', {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            cookie: `paochi_session=${encodeURIComponent(session.token)}`,
-          },
-          body: JSON.stringify({ reason: 'SCHEDULED' }),
-        });
-      } finally {
-        store.deleteUserSession(session.token);
-      }
-    }
-  } catch (err) {
-    console.error('[paochi-server] scheduled cruise error:', err);
-  }
+  await Promise.all(store.listUsers().map(async user => {
+    if (!store.hasActiveSession(user.id)) return;
+    const settings = await store.getCruiseSettings(user.id);
+    if (!settings.enabled || !settings.scheduledSearch) return;
+    await agents.dispatchAgentRequest({
+      user, path: '/api/v1/cruise/trigger', contentType: 'application/json',
+      body: Buffer.from(JSON.stringify({ reason: 'SCHEDULED' })),
+    });
+  })).catch(error => console.error('[paochi-server] scheduled cruise error', error));
 };
 
-serve({ fetch: app.fetch, port }, (info) => {
-  console.log(`[paochi-server] listening on http://127.0.0.1:${info.port}`);
-  setTimeout(() => {
-    void runScheduledCruiseForActiveUsers();
-  }, 3000);
-  setInterval(() => {
-    void runScheduledCruiseForActiveUsers();
-  }, 60 * 1000);
+const server = serve({ fetch: app.fetch, port }, info => {
+  console.info('[API] listening on http://127.0.0.1:' + info.port,
+    apiOnly ? 'pid=' + process.pid + ' · 独立模式' : JSON.stringify({ api: process.pid, main: agents.pids[0], background: agents.pids[1] }));
+});
+setTimeout(runScheduledCruiseForActiveUsers, 3000);
+setInterval(runScheduledCruiseForActiveUsers, 60_000);
+for (const signal of ['SIGINT', 'SIGTERM'] as const) process.once(signal, () => {
+  server.close();
+  agents.close();
+  store.close();
+  process.exit(0);
 });

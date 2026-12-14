@@ -41,14 +41,19 @@ export class PaochiClient {
     path: string,
     init?: RequestInit,
   ): Promise<z.infer<(typeof apiOutputs)[R]>> {
-    const method = routeKey.startsWith('POST ') ? 'POST' : 'GET';
+    const method = routeKey.startsWith('POST ')
+      ? 'POST'
+      : routeKey.startsWith('DELETE ')
+        ? 'DELETE'
+        : 'GET';
     const url = `${this.baseUrl}/api/v1/${path.replace(/^\/+/, '')}`;
+    const isFormData = typeof FormData !== 'undefined' && init?.body instanceof FormData;
     const res = await this.fetchImpl(url, {
       credentials: 'include',
       ...init,
       method,
       headers: {
-        'Content-Type': 'application/json',
+        ...(isFormData ? {} : { 'Content-Type': 'application/json' }),
         ...this.defaultHeaders,
         ...(init?.headers ?? {}),
       },
@@ -184,6 +189,38 @@ export class PaochiClient {
   triggerCruise(reason?: string) {
     return this.request('POST cruise/trigger', 'cruise/trigger', {
       body: JSON.stringify(reason ? { reason } : {}),
+    });
+  }
+
+  listResumes() {
+    return this.request('GET resumes', 'resumes');
+  }
+
+  uploadResumeFile(file: File) {
+    const formData = new FormData();
+    formData.append('file', file);
+    return this.request('POST resumes/upload', 'resumes/upload', {
+      body: formData,
+    });
+  }
+
+  reorderResumes(orderedIds: string[]) {
+    return this.request('POST resumes/reorder', 'resumes/reorder', {
+      body: JSON.stringify({ orderedIds }),
+    });
+  }
+
+  setPrimaryResume(id: string) {
+    return this.request('POST resumes/:id/primary', `resumes/${encodeURIComponent(id)}/primary`);
+  }
+
+  deleteResume(id: string) {
+    return this.request('DELETE resumes/:id', `resumes/${encodeURIComponent(id)}`);
+  }
+
+  compareResumes(resumeIds: [string, string]) {
+    return this.request('POST resumes/compare', 'resumes/compare', {
+      body: JSON.stringify({ resumeIds }),
     });
   }
 }

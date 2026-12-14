@@ -17,9 +17,35 @@
 # 安装依赖
 pnpm install
 
-# 一键启动服务端 (3210) 与前端 (5173)
+# 一键启动前端、API 和两个 Agent 进程
 pnpm dev
+```
 
+默认打开 [前端工作台](http://localhost:5173)，API 使用 `3210` 端口。两个 Agent 的终端输出分别带有 `[main]` 和 `[background]` 标记。
+
+### 分三个终端启动
+
+想分开看日志时，先用 `Ctrl+C` 停止一键启动的服务。在项目根目录打开三个终端，**每个终端只运行对应的一行**。
+
+```bash
+pnpm dev:api
+pnpm dev:main
+pnpm dev:background
+```
+
+| 终端 | 命令 | 查看内容 |
+| --- | --- | --- |
+| 1 | `pnpm dev:api` | Web 前端、API、登录鉴权、普通业务请求和 Agent 连接状态 |
+| 2 | `pnpm dev:main` | MainAgent 对话推理、简历分析和对比 |
+| 3 | `pnpm dev:background` | SearchAgent 搜索、RecommendAgent 推荐和自动巡航 |
+
+三个终端可以任意顺序启动，需使用同一份 `.env` 和同一个 `PAOCHI_DB_PATH`。Agent 会等待 API，显示「API 已连接」后即可处理请求。
+
+单独重启某个 Agent 时，在对应终端按 `Ctrl+C`，再执行原命令。重启期间该进程的请求会返回 `503`，登录和其他进程仍可用。API 重启后，两个 Agent 会自动重连。要停止全部服务，在三个终端分别按 `Ctrl+C`。
+
+### 其他命令
+
+```bash
 # 仅启动前端预览
 pnpm --filter @paochi/web dev
 

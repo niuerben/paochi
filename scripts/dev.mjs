@@ -1,16 +1,16 @@
 import { spawn } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
 
-const isWin = process.platform === 'win32';
-const pnpmCmd = isWin ? 'pnpm.cmd' : 'pnpm';
+const apiOnly = process.argv.includes('--api-only');
+const tsx = fileURLToPath(import.meta.resolve('tsx/cli'));
+const vite = fileURLToPath(new URL('./bin/vite.js', import.meta.resolve('vite/package.json')));
+const serverProc = spawn(process.execPath, [
+  tsx, 'watch', 'apps/server/src/index.ts', ...(apiOnly ? ['--api-only'] : []),
+], { stdio: 'inherit' });
 
-const serverProc = spawn(pnpmCmd, ['exec', 'tsx', 'watch', 'apps/server/src/index.ts'], {
-  stdio: 'inherit',
-  shell: isWin,
-});
-
-const webProc = spawn(pnpmCmd, ['--filter', '@paochi/web', 'dev'], {
-  stdio: 'inherit',
-  shell: isWin,
+const webProc = spawn(process.execPath, [vite], {
+  cwd: 'apps/web',
+  stdio: [process.stdin.isTTY ? 'inherit' : 'ignore', 'inherit', 'inherit'],
 });
 
 const shutdown = () => {

@@ -53,6 +53,38 @@ export const dislikeOutput = z.object({
 export const recommendationItemSchema = recommendationSchema.extend({
   job: schemas.job.optional(),
 });
+export const resumeLibraryItemSchema = z.object({
+  id: id,
+  fileName: z.string().min(1).max(200),
+  fileSizeBytes: z.number().int().nonnegative(),
+  hasPdf: z.boolean(),
+  direction: z.string().max(80),
+  score: z.number().int().min(0).max(100),
+  summary: z.string().max(1000),
+  fitRoles: z.array(z.string()).default([]),
+  targetCompanies: z.string().max(300).default(''),
+  tags: z.array(z.string()).default([]),
+  content: z.string().max(30000),
+  sortOrder: z.number().int().nonnegative(),
+  isPrimary: z.boolean(),
+  createdAt: date,
+  updatedAt: date,
+});
+export type ResumeLibraryItem = z.infer<typeof resumeLibraryItemSchema>;
+export const resumeReorderInput = z.object({
+  orderedIds: z.array(id).min(1),
+});
+export const resumeCompareInput = z.object({
+  resumeIds: z.tuple([id, id]),
+});
+export const resumeCompareOutput = z.object({
+  resumeA: resumeLibraryItemSchema,
+  resumeB: resumeLibraryItemSchema,
+  summary: z.string(),
+  differences: z.array(z.string()),
+  recommendation: z.string(),
+});
+export type ResumeCompareOutput = z.infer<typeof resumeCompareOutput>;
 export const messageInput = z.object({
   text: z.string().trim().min(1).max(10000),
   subject: subject.optional(),
@@ -242,6 +274,15 @@ export const apiOutputs = {
   'GET devices': z.array(publicDeviceSchema),
   'GET preference': schemas.preference,
   'GET resume': schemas.resume,
+  'GET resumes': z.array(resumeLibraryItemSchema),
+  'POST resumes/upload': resumeLibraryItemSchema,
+  'POST resumes/reorder': z.array(resumeLibraryItemSchema),
+  'POST resumes/:id/primary': z.array(resumeLibraryItemSchema),
+  'DELETE resumes/:id': z.object({
+    deleted: z.literal(true),
+    resumes: z.array(resumeLibraryItemSchema),
+  }),
+  'POST resumes/compare': resumeCompareOutput,
   'POST devices/bootstrap': deviceConnectionOutput,
   'POST devices/pair': deviceConnectionOutput,
   'POST devices/pair-code': pairCodeOutput,

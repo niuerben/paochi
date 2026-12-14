@@ -104,6 +104,25 @@ export class SqliteStore implements RuntimeStorePort, JobBatchStorePort, JobStor
         );
         CREATE INDEX IF NOT EXISTS idx_dislike_signals_user ON dislike_signals(user_id, processed, created_at);
 
+        CREATE TABLE IF NOT EXISTS resume_library (
+          id TEXT PRIMARY KEY NOT NULL,
+          user_id TEXT NOT NULL,
+          file_name TEXT NOT NULL,
+          file_size_bytes INTEGER NOT NULL DEFAULT 0,
+          pdf_path TEXT,
+          direction TEXT NOT NULL DEFAULT '通用方向',
+          score INTEGER NOT NULL DEFAULT 85,
+          summary TEXT NOT NULL DEFAULT '',
+          fit_roles_json TEXT NOT NULL DEFAULT '[]',
+          target_companies TEXT NOT NULL DEFAULT '',
+          tags_json TEXT NOT NULL DEFAULT '[]',
+          content TEXT NOT NULL DEFAULT '',
+          sort_order INTEGER NOT NULL DEFAULT 0,
+          created_at TEXT NOT NULL,
+          updated_at TEXT NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS idx_resume_library_user_sort ON resume_library(user_id, sort_order ASC, updated_at DESC);
+
         CREATE TABLE IF NOT EXISTS companies (
           id TEXT PRIMARY KEY NOT NULL,
           name TEXT UNIQUE NOT NULL,
@@ -516,7 +535,7 @@ export class SqliteStore implements RuntimeStorePort, JobBatchStorePort, JobStor
       .prepare('SELECT id, version, content, is_active, created_at, updated_at FROM resumes WHERE user_id = ? AND is_active = 1 ORDER BY version DESC, updated_at DESC LIMIT 1')
       .get(userId) as any;
     if (!row) return undefined;
-    return resumeSchema.parse({
+    const resume = resumeSchema.parse({
       id: row.id,
       version: Number(row.version),
       content: row.content,
@@ -524,6 +543,20 @@ export class SqliteStore implements RuntimeStorePort, JobBatchStorePort, JobStor
       createdAt: row.created_at,
       updatedAt: row.updated_at,
     });
+    // 仅在主简历正文一致时复用分析。内部特征不扩展对外 Resume 契约。
+    const primary = this.listResumeLibrary(userId)[0];
+    if (primary?.content === resume.content && !/工程定位偏向|已完成简历内容解析/.test(primary.summary)) {
+      const { direction, fitRoles, tags, fileName } = primary;
+      Object.defineProperty(resume, 'analysis', { value: { direction, fitRoles, tags, fileName } });
+    }
+    return resume;
+  }
+
+  refreshResumeAnalysis(userId: string, id: string, analysis: import('./resume-analyzer.js').ResumeAnalysisResult) {
+    this.db.prepare(`UPDATE resume_library SET direction=?, score=?, summary=?, fit_roles_json=?,
+      target_companies=?, tags_json=?, updated_at=? WHERE user_id=? AND id=?`)
+      .run(analysis.direction, analysis.score, analysis.summary, JSON.stringify(analysis.fitRoles),
+        analysis.targetCompanies, JSON.stringify(analysis.tags), new Date().toISOString(), userId, id);
   }
 
   async saveResume(resume: Resume, userId = 'default'): Promise<void> {
@@ -540,6 +573,159 @@ export class SqliteStore implements RuntimeStorePort, JobBatchStorePort, JobStor
           user_id = excluded.user_id
       `)
       .run(parsed.id, parsed.version, parsed.content, parsed.isActive ? 1 : 0, parsed.createdAt, parsed.updatedAt, userId);
+  }
+
+  private mapResumeLibraryRows(rows: any[]) {
+    return rows.map((row, idx) => ({
+      id: String(row.id),
+      fileName: String(row.file_name),
+      fileSizeBytes: Number(row.file_size_bytes ?? 0),
+      hasPdf: Boolean(row.pdf_path),
+      pdfPath: row.pdf_path ? String(row.pdf_path) : undefined,
+      direction: String(row.direction || '通用方向'),
+      score: Number(row.score ?? 85),
+      summary: String(row.summary || ''),
+      fitRoles: JSON.parse(row.fit_roles_json || '[]') as string[],
+      targetCompanies: String(row.target_companies || ''),
+      tags: JSON.parse(row.tags_json || '[]') as string[],
+      content: String(row.content || ''),
+      sortOrder: idx,
+      isPrimary: idx === 0,
+      createdAt: String(row.created_at),
+      updatedAt: String(row.updated_at),
+    }));
+  }
+
+  listResumeLibrary(userId = 'default') {
+    const rows = this.db
+      .prepare('SELECT * FROM resume_library WHERE user_id = ? ORDER BY sort_order ASC, created_at DESC')
+      .all(userId) as any[];
+    return this.mapResumeLibraryRows(rows);
+  }
+
+  getResumeLibraryItem(id: string, userId = 'default') {
+    const all = this.listResumeLibrary(userId);
+    return all.find((item) => item.id === id);
+  }
+
+  private async syncPrimaryToResumesTable(userId: string) {
+    const all = this.listResumeLibrary(userId);
+    const top = all[0];
+    if (!top) return;
+    const current = await this.getLatestResume(userId);
+    const now = new Date().toISOString();
+    await this.saveResume(
+      {
+        id: current?.id ?? randomUUID(),
+        version: (current?.version ?? 0) + 1,
+        createdAt: current?.createdAt ?? now,
+        updatedAt: now,
+        content: top.content,
+        isActive: true,
+      },
+      userId,
+    );
+  }
+
+  async addResumeLibraryItem(
+    input: {
+      id?: string;
+      fileName: string;
+      fileSizeBytes: number;
+      pdfPath?: string;
+      direction: string;
+      score: number;
+      summary: string;
+      fitRoles: string[];
+      targetCompanies: string;
+      tags: string[];
+      content: string;
+      makePrimary?: boolean;
+    },
+    userId = 'default',
+  ) {
+    const itemId = input.id ?? randomUUID();
+    const now = new Date().toISOString();
+    const existing = this.listResumeLibrary(userId);
+    const shouldBeTop = input.makePrimary !== false || existing.length === 0;
+
+    this.transaction(() => {
+      if (shouldBeTop) {
+        this.db.prepare('UPDATE resume_library SET sort_order = sort_order + 1 WHERE user_id = ?').run(userId);
+      }
+      const sortOrder = shouldBeTop ? 0 : existing.length;
+      this.db
+        .prepare(`
+          INSERT INTO resume_library (
+            id, user_id, file_name, file_size_bytes, pdf_path, direction, score, summary,
+            fit_roles_json, target_companies, tags_json, content, sort_order, created_at, updated_at
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        `)
+        .run(
+          itemId,
+          userId,
+          input.fileName,
+          input.fileSizeBytes,
+          input.pdfPath ?? null,
+          input.direction,
+          Math.max(0, Math.min(100, Math.round(input.score))),
+          input.summary,
+          JSON.stringify(input.fitRoles),
+          input.targetCompanies,
+          JSON.stringify(input.tags),
+          input.content.slice(0, 30000),
+          sortOrder,
+          now,
+          now,
+        );
+    });
+
+    await this.syncPrimaryToResumesTable(userId);
+    return this.getResumeLibraryItem(itemId, userId)!;
+  }
+
+  async reorderResumeLibrary(orderedIds: string[], userId = 'default') {
+    const existing = this.listResumeLibrary(userId);
+    const existingIds = new Set(existing.map((item) => item.id));
+    const validOrdered = orderedIds.filter((id) => existingIds.has(id));
+    const remaining = existing.map((item) => item.id).filter((id) => !validOrdered.includes(id));
+    const finalOrder = [...validOrdered, ...remaining];
+    const now = new Date().toISOString();
+
+    this.transaction(() => {
+      const stmt = this.db.prepare('UPDATE resume_library SET sort_order = ?, updated_at = ? WHERE id = ? AND user_id = ?');
+      finalOrder.forEach((id, idx) => {
+        stmt.run(idx, now, id, userId);
+      });
+    });
+
+    await this.syncPrimaryToResumesTable(userId);
+    return this.listResumeLibrary(userId);
+  }
+
+  async setPrimaryResume(id: string, userId = 'default') {
+    const existing = this.listResumeLibrary(userId);
+    if (!existing.some((item) => item.id === id)) {
+      throw new Error('RESUME_NOT_FOUND');
+    }
+    const orderedIds = [id, ...existing.filter((item) => item.id !== id).map((item) => item.id)];
+    return this.reorderResumeLibrary(orderedIds, userId);
+  }
+
+  async deleteResumeLibraryItem(id: string, userId = 'default') {
+    const target = this.getResumeLibraryItem(id, userId);
+    if (!target) return { deleted: false, pdfPath: undefined as string | undefined, resumes: this.listResumeLibrary(userId) };
+    this.db.prepare('DELETE FROM resume_library WHERE id = ? AND user_id = ?').run(id, userId);
+    const remaining = this.listResumeLibrary(userId);
+    const now = new Date().toISOString();
+    this.transaction(() => {
+      const stmt = this.db.prepare('UPDATE resume_library SET sort_order = ?, updated_at = ? WHERE id = ? AND user_id = ?');
+      remaining.forEach((item, idx) => {
+        stmt.run(idx, now, item.id, userId);
+      });
+    });
+    await this.syncPrimaryToResumesTable(userId);
+    return { deleted: true, pdfPath: target.pdfPath, resumes: this.listResumeLibrary(userId) };
   }
 
   getModelConfig(userId = 'default'):
@@ -675,6 +861,35 @@ export class SqliteStore implements RuntimeStorePort, JobBatchStorePort, JobStor
     this.db.prepare('DELETE FROM user_sessions WHERE token_hash = ?').run(tokenHash);
   }
 
+  revokeUserSessions(userId: string): void {
+    this.db.prepare('DELETE FROM user_sessions WHERE user_id = ?').run(userId);
+  }
+
+  hasActiveSession(userId: string): boolean {
+    return !!this.db.prepare('SELECT 1 FROM user_sessions WHERE user_id = ? AND expires_at > ? LIMIT 1')
+      .get(userId, new Date().toISOString());
+  }
+
+  cancelUserTasks(userId: string): void {
+    this.transaction(() => {
+      const rows = this.db.prepare(`SELECT id FROM runtime_records
+        WHERE kind = 'task' AND user_id = ? AND json_extract(payload, '$.status') IN ('QUEUED', 'RUNNING')`).all(userId);
+      const now = new Date().toISOString();
+      for (const row of rows) {
+        const task = this.requireTask(String(row.id));
+        if (task.status === 'RUNNING' && task.lastRunId) {
+          const run = this.read('run', task.lastRunId, runSchema);
+          if (run && !run.finishedAt) {
+            this.write('run', runSchema.parse({ ...run, version: run.version + 1, updatedAt: now,
+              finishedAt: now, error: 'SESSION_ENDED' }));
+          }
+        }
+        this.write('task', taskSchema.parse({ ...task, version: task.version + 1, updatedAt: now,
+          status: 'CANCELLED', leaseUntil: undefined, error: 'SESSION_ENDED' }));
+      }
+    });
+  }
+
   async getSession(sessionId: string, userId = 'default'): Promise<Session | undefined> {
     const row = this.db
       .prepare('SELECT payload FROM sessions WHERE id = ? AND user_id = ?')
@@ -794,6 +1009,7 @@ export class SqliteStore implements RuntimeStorePort, JobBatchStorePort, JobStor
         if (prop === 'getLatestPreference') return () => obj.getLatestPreference(userId);
         if (prop === 'savePreference') return (pref: Preference) => obj.savePreference(pref, userId);
         if (prop === 'getLatestResume') return () => obj.getLatestResume(userId);
+        if (prop === 'listResumeLibrary') return () => obj.listResumeLibrary(userId);
         if (prop === 'saveResume') return (res: Resume) => obj.saveResume(res, userId);
         if (prop === 'getSession') return (sessionId: string) => obj.getSession(sessionId, userId);
         if (prop === 'saveSession') return (session: Session) => obj.saveSession(session, userId);
@@ -863,7 +1079,7 @@ export class SqliteStore implements RuntimeStorePort, JobBatchStorePort, JobStor
       sql += ' AND status = ?';
       params.push(options.status);
     } else if (!options?.includeDismissed) {
-      sql += " AND status NOT IN ('DISMISSED', 'ACHIEVED')";
+      sql += " AND status != 'DISMISSED'";
     }
     sql += ' ORDER BY score DESC, created_at DESC, id ASC';
     if (options?.limit !== undefined) {
@@ -1001,6 +1217,7 @@ export class SqliteStore implements RuntimeStorePort, JobBatchStorePort, JobStor
   async recallJobsPage(
     query: { status?: 'ALL' | 'OPEN' | 'CLOSED'; keyword?: string; limit?: number; offset?: number },
     userId = 'default',
+    score?: (job: Job) => number,
   ): Promise<{ items: Job[]; total: number; openCount: number; closedCount: number }> {
     const status = query.status ?? 'ALL';
     const keyword = (query.keyword ?? '').trim();
@@ -1031,6 +1248,15 @@ export class SqliteStore implements RuntimeStorePort, JobBatchStorePort, JobStor
     if (status !== 'ALL') {
       itemConds.push('status = ?');
       itemParams.push(status);
+    }
+    if (score) {
+      const rows = this.db.prepare(`SELECT payload FROM jobs WHERE ${itemConds.join(' AND ')}
+        ORDER BY julianday(updated_at) DESC, id`).all(...itemParams) as Array<{ payload: string }>;
+      const ranked = rows.map(row => {
+        const job = jobSchema.parse(JSON.parse(row.payload));
+        return { ...job, matchScore: score(job) };
+      }).sort((a, b) => b.matchScore - a.matchScore);
+      return { items: ranked.slice(offset, offset + limit), total, openCount, closedCount };
     }
     const rows = this.db
       .prepare(
@@ -1319,7 +1545,10 @@ export class SqliteStore implements RuntimeStorePort, JobBatchStorePort, JobStor
         AND ((json_extract(payload, '$.status') = 'QUEUED'
           AND (json_extract(payload, '$.leaseUntil') IS NULL OR json_extract(payload, '$.leaseUntil') <= ?))
           OR (json_extract(payload, '$.status') = 'RUNNING' AND json_extract(payload, '$.leaseUntil') <= ?))
-      ORDER BY json_extract(payload, '$.createdAt') ASC, id ASC
+      ORDER BY CASE WHEN task_type = 'RECOMMEND_JOB' AND json_extract(payload, '$.payload.cruise') = 1 THEN 0 ELSE 1 END,
+               CASE WHEN json_extract(payload, '$.payload.cruise') = 1
+                    THEN json_extract(payload, '$.updatedAt')
+                    ELSE json_extract(payload, '$.createdAt') END ASC, rowid ASC
       LIMIT 1
     `;
     const now = new Date().toISOString();
@@ -1431,6 +1660,7 @@ export class SqliteStore implements RuntimeStorePort, JobBatchStorePort, JobStor
     options: NonNullable<Parameters<RuntimeStorePort['commitTask']>[3]> & {
       followupTask?: Parameters<RuntimeStorePort['createTask']>[0];
       discoveredJobs?: Job[];
+      cruiseProgress?: { uniqueJobs: number; stalledRuns: number; checkedIds: string[]; detailsPending: boolean };
     } = {},
   ): Promise<void> {
     this.transaction(() => {
@@ -1455,7 +1685,11 @@ export class SqliteStore implements RuntimeStorePort, JobBatchStorePort, JobStor
       });
       const updatedTask = taskSchema.parse({
         ...task,
-        ...(task.payload.cruise && options.discoveredJobs ? { payload: { ...task.payload, importedCount: options.discoveredJobs.length } } : {}),
+        ...(task.payload.cruise ? { payload: {
+          ...task.payload,
+          ...(options.cruiseProgress ? { cruiseProgress: options.cruiseProgress } : {}),
+          ...(options.discoveredJobs ? { importedCount: options.discoveredJobs.length } : {}),
+        } } : {}),
         status,
         error: options.error,
         checkpointId: checkpoint?.id ?? task.checkpointId,
@@ -1470,7 +1704,11 @@ export class SqliteStore implements RuntimeStorePort, JobBatchStorePort, JobStor
         const owner = this.db.prepare("SELECT user_id FROM runtime_records WHERE kind='task' AND id=?").get(taskId) as { user_id: string };
         for (const job of options.discoveredJobs ?? []) this.upsertJobInTransaction(job, owner.user_id);
         if (options.followupTask) {
-          if (task.type !== 'SEARCH_JOB' || status !== 'SUCCEEDED' || options.followupTask.type !== 'RECOMMEND_JOB'
+          const ids = options.followupTask.payload?.jobIds;
+          const imported = new Set(options.discoveredJobs?.map(job => job.id));
+          const partial = task.payload.cruise && ['QUEUED', 'FAILED'].includes(status) &&
+            Array.isArray(ids) && ids.length && ids.every(id => imported.has(id));
+          if (task.type !== 'SEARCH_JOB' || (status !== 'SUCCEEDED' && !partial) || options.followupTask.type !== 'RECOMMEND_JOB'
             || options.followupTask.sessionId !== task.sessionId) throw new Error('INVALID_FOLLOWUP');
           this.insertTask(options.followupTask, owner.user_id);
         }

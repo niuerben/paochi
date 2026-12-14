@@ -1,4 +1,5 @@
 :root {
+  color-scheme: light !important;
   --ms-canvas: #f5f8fa;
   --ms-left: #ecf1f6;
   --ms-detail: #ffffff;
@@ -131,4 +132,24 @@ select {
 
 .ms-dock-enter {
   animation: ms-fade-up 200ms var(--ms-ease) forwards;
+}
+
+.ms-pdf-page .textLayer {
+  opacity: 1;
+  mix-blend-mode: multiply;
+}
+
+.ms-pdf-page .textLayer ::selection {
+  background: rgba(91, 130, 184, 0.28);
+  color: transparent;
+}
+
+.ms-pdf-page .textLayer span.ms-pdf-diff-blue {
+  background-color: rgba(91, 130, 184, 0.22);
+  border-radius: 3px;
+}
+
+.ms-pdf-page .textLayer span.ms-pdf-diff-emerald {
+  background-color: rgba(16, 185, 129, 0.2);
+  border-radius: 3px;
 }

@@ -1,4 +1,5 @@
-import { Plus, Check, Send, MapPin, Building2, Clock, ExternalLink } from 'lucide-react';
+import { useRef } from 'react';
+import { Plus, Check, Send, MapPin, Building2, Clock, ExternalLink, FileUp } from 'lucide-react';
 import type { WebJobItem } from '../data/workbench-data.ts';
 import {
   mistySkyTokens,
@@ -12,6 +13,9 @@ interface JobDetailPaneProps {
   job: WebJobItem | null;
   inQueue: boolean;
   bottomPaddingPx?: number;
+  showEmptyResumeUpload?: boolean;
+  uploadingResume?: boolean;
+  onUploadResumeFile?: (file: File) => void;
   onAddToQueue: (jobId: string) => void;
   onDirectApply: (jobId: string) => void;
 }
@@ -20,10 +24,93 @@ export function JobDetailPane({
   job,
   inQueue,
   bottomPaddingPx = 100,
+  showEmptyResumeUpload = false,
+  uploadingResume = false,
+  onUploadResumeFile,
   onAddToQueue,
   onDirectApply,
 }: JobDetailPaneProps) {
+  const emptyFileRef = useRef<HTMLInputElement | null>(null);
+
   if (!job) {
+    if (showEmptyResumeUpload && onUploadResumeFile) {
+      return (
+        <div
+          style={{
+            height: '100%',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            padding: `32px 32px ${bottomPaddingPx}px 32px`,
+            backgroundColor: mistySkyTokens.detailPaneBg,
+          }}
+        >
+          <input
+            ref={emptyFileRef}
+            type="file"
+            accept="application/pdf,.pdf"
+            style={{ display: 'none' }}
+            onChange={(e) => {
+              const file = e.target.files?.[0];
+              if (file) onUploadResumeFile(file);
+              e.target.value = '';
+            }}
+          />
+          <button
+            type="button"
+            disabled={uploadingResume}
+            onClick={() => emptyFileRef.current?.click()}
+            style={{
+              width: 'min(420px, 90%)',
+              padding: '44px 32px',
+              borderRadius: '18px',
+              border: `1.5px dashed ${mistySkyTokens.dividerColor}`,
+              backgroundColor: '#FFFFFF',
+              boxShadow: '0 8px 28px rgba(51, 65, 85, 0.05)',
+              display: 'flex',
+              flexDirection: 'column',
+              alignItems: 'center',
+              gap: '14px',
+              cursor: uploadingResume ? 'wait' : 'pointer',
+            }}
+          >
+            <span
+              style={{
+                width: '48px',
+                height: '48px',
+                borderRadius: '14px',
+                backgroundColor: mistySkyTokens.pillBg,
+                color: mistySkyTokens.accentColor,
+                display: 'inline-flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+              }}
+            >
+              <FileUp size={22} />
+            </span>
+            <span style={{ fontSize: '15px', fontWeight: 600, color: mistySkyTokens.textPrimary }}>
+              {uploadingResume ? '正在解析简历...' : '上传首份 PDF 简历'}
+            </span>
+            <span
+              style={{
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: '6px',
+                padding: '7px 18px',
+                borderRadius: '9999px',
+                backgroundColor: mistySkyTokens.accentColor,
+                color: '#FFFFFF',
+                fontSize: '12px',
+                fontWeight: 500,
+              }}
+            >
+              上传 PDF 文件
+            </span>
+          </button>
+        </div>
+      );
+    }
+
     return (
       <div
         style={{

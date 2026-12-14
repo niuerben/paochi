@@ -194,13 +194,15 @@ describe('Loop 2: Playwright Web E2E (Guest Gate, Quiet Mode, Heterogeneous JD R
     await page.waitForTimeout(450);
 
     // Click multiple different jobs on Page 1 and confirm JobDetailPane switches each time
-    await page.locator('aside').getByText('后端开发工程师-6').first().click();
-    await page.locator('main h1').getByText('后端开发工程师-6').waitFor({ state: 'visible', timeout: 3000 });
-    await page.locator('main').getByText('Node.js PostgreSQL 岗位 6').first().waitFor({ state: 'visible' });
+    const firstCardTitle = (await page.locator('aside div[draggable="true"]').nth(0).innerText()).split('\n')[0]?.trim() || '';
+    const secondCardTitle = (await page.locator('aside div[draggable="true"]').nth(1).innerText()).split('\n')[0]?.trim() || '';
+    expect(firstCardTitle).not.toBe(secondCardTitle);
 
-    await page.locator('aside').getByText('后端开发工程师-7').first().click();
-    await page.locator('main h1').getByText('后端开发工程师-7').waitFor({ state: 'visible', timeout: 3000 });
-    await page.locator('main').getByText('Node.js PostgreSQL 岗位 7').first().waitFor({ state: 'visible' });
+    await page.locator('aside div[draggable="true"]').nth(0).click();
+    await page.locator('main h1').getByText(firstCardTitle).waitFor({ state: 'visible', timeout: 3000 });
+
+    await page.locator('aside div[draggable="true"]').nth(1).click();
+    await page.locator('main h1').getByText(secondCardTitle).waitFor({ state: 'visible', timeout: 3000 });
 
     // Flip to Page 2, click a Page 2 job, verify detail pane updates, and test Ctrl+A
     await page.getByRole('button', { name: '下一页' }).click();

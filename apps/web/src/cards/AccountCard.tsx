@@ -1,9 +1,9 @@
 import { useEffect, useRef, useState } from 'react';
-import { MoreHorizontal, LogOut, LogIn, Sliders, Cpu, BookOpen, User } from 'lucide-react';
+import { MoreHorizontal, LogOut, LogIn, Sliders, Cpu, BookOpen, FileText, User } from 'lucide-react';
 import type { AuthUser } from '@paochi/contracts';
 import { mistySkyTokens, MISTY_SKY_TEXT_MUTED, MISTY_SKY_TEXT_SECONDARY } from '../theme/misty-sky.ts';
 
-export type AccountMenuTarget = 'delivery' | 'ai' | 'memory';
+export type AccountMenuTarget = 'delivery' | 'ai' | 'memory' | 'resumes';
 
 interface AccountCardProps {
   user: AuthUser | null;
@@ -59,6 +59,7 @@ export function AccountCard({
       >
         {(
           [
+            { key: 'resumes', label: '简历库', icon: FileText },
             { key: 'delivery', label: '投递规则', icon: Sliders },
             { key: 'ai', label: 'AI 配置', icon: Cpu },
             { key: 'memory', label: '记忆档案', icon: BookOpen },

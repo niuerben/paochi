@@ -7,6 +7,7 @@ import type {
   AuthUser,
   AutopilotConfig,
   ModelConfiguration,
+  ResumeLibraryItem,
   WebNavTab,
   WebSettings,
 } from '@paochi/contracts';
@@ -16,6 +17,7 @@ import { AuthModal } from '../cards/AuthModal.tsx';
 import { DirectApplyFeed } from '../cards/DirectApplyFeed.tsx';
 import { JobLibraryPanel, type JobStatusFilter } from '../cards/JobLibraryPanel.tsx';
 import { JobDetailPane } from '../cards/JobDetailPane.tsx';
+import { ResumeLibraryModal } from '../cards/ResumeLibraryModal.tsx';
 import { SettingsModal, type ModalTab } from '../cards/SettingsModal.tsx';
 import { AgentFloatingDrawer } from './AgentFloatingDrawer.tsx';
 import { BatchQueueDock } from './BatchQueueDock.tsx';
@@ -64,7 +66,7 @@ export function WorkbenchShell() {
   const [hoveredSlot, setHoveredSlot] = useState<DutySlot | null>(null);
   const [autopilotPopoverOpen, setAutopilotPopoverOpen] = useState(false);
   const [taskBarVisible, setTaskBarVisible] = useState(true);
-  const [tasks, setTasks] = useState<AutonomousTaskItem[]>([]);
+  const [tasks, setTasks] = useState<(AutonomousTaskItem & { failed?: boolean })[]>([]);
   const [autopilot, setAutopilot] = useState<AutopilotConfig>({
     enabled: true,
     scheduledSearch: true,
@@ -76,6 +78,7 @@ export function WorkbenchShell() {
   const [libraryStatusFilter, setLibraryStatusFilter] = useState<JobStatusFilter>('ALL');
   const [libraryPage, setLibraryPage] = useState(1);
   const [libraryPageJobs, setLibraryPageJobs] = useState<WebJobItem[]>([]);
+  const [jobCount, setJobCount] = useState(0);
   const [libraryTotal, setLibraryTotal] = useState(0);
   const [libraryOpenCount, setLibraryOpenCount] = useState(0);
   const [libraryClosedCount, setLibraryClosedCount] = useState(0);
@@ -94,6 +97,11 @@ export function WorkbenchShell() {
   const [authUser, setAuthUser] = useState<AuthUser | null>(null);
   const [authModalOpen, setAuthModalOpen] = useState(false);
   const [settingsTab, setSettingsTab] = useState<ModalTab>('delivery');
+  const [resumeLibrary, setResumeLibrary] = useState<ResumeLibraryItem[]>([]);
+  const [resumeLibraryOpen, setResumeLibraryOpen] = useState(false);
+  const [uploadingResume, setUploadingResume] = useState(false);
+  const [isDraggingPdf, setIsDraggingPdf] = useState(false);
+  const pdfDragDepthRef = useRef(0);
   const coldStartTriggeredForRef = useRef<string | null>(null);
 
   const sdkClient = useMemo(() => new PaochiClient({ baseUrl: '' }), []);
@@ -106,7 +114,7 @@ export function WorkbenchShell() {
 
   const mapServerJobToWeb = (
     job: Awaited<ReturnType<typeof sdkClient.getState>>['jobs'][number],
-    matchScore = 90,
+    matchScore = job.matchScore ?? 0,
     recommended = false,
   ): WebJobItem => ({
     id: job.id,
@@ -140,15 +148,16 @@ export function WorkbenchShell() {
     setResumeText(state.resume.content);
     setModelConfigured(state.modelConfigured);
 
-    const mappedJobs: WebJobItem[] = state.jobs.map((job) => mapServerJobToWeb(job, 90, false));
+    const mappedJobs: WebJobItem[] = state.jobs.map((job) => mapServerJobToWeb(job));
     setJobs(mappedJobs);
+    if (mappedJobs.length < 100) setJobCount(mappedJobs.length);
     setActiveJobId((prev) => prev ?? mappedJobs[0]?.id ?? null);
 
-    const mappedTasks: AutonomousTaskItem[] = state.tasks
+    const mappedTasks: (AutonomousTaskItem & { failed?: boolean })[] = state.tasks
       .filter((t) => {
         if (t.type !== 'SEARCH_JOB') return true;
         const payload = (t.payload ?? {}) as { scannedCompanies?: string[]; importedCount?: number; pushedCount?: number };
-        if (t.status === 'QUEUED') return false;
+        if (t.status === 'QUEUED' && !t.error) return false;
         if (t.status === 'SUCCEEDED' && (!Array.isArray(payload.scannedCompanies) || payload.scannedCompanies.length === 0)) {
           return false;
         }
@@ -187,12 +196,13 @@ export function WorkbenchShell() {
         return {
           id: t.id,
           title,
+          failed: t.status === 'FAILED',
           status: t.status === 'RUNNING' ? 'running' : t.status === 'QUEUED' ? 'queued' : 'done',
           statusLabel:
             t.status === 'RUNNING'
               ? '进行中'
               : t.status === 'QUEUED'
-                ? '排队中'
+                ? t.error === 'RUN_TIMEOUT' ? '超时待续' : '排队中'
                 : formatLocalTime(t.updatedAt),
           updatedAt: t.updatedAt,
         };
@@ -213,10 +223,18 @@ export function WorkbenchShell() {
 
   const loadRecommendationsAndCruise = async () => {
     try {
-      const [recs, cruise] = await Promise.all([
+      const [recs, cruise, resumes] = await Promise.all([
         sdkClient.listRecommendations(),
         sdkClient.getCruiseSettings(),
+        sdkClient.listResumes().catch(() => [] as ResumeLibraryItem[]),
       ]);
+      setResumeLibrary(resumes);
+      if (resumes[0]) {
+        setSettings((prev) => ({
+          ...prev,
+          delivery: { ...prev.delivery, defaultResumeName: resumes[0]!.fileName },
+        }));
+      }
       setQuietModeEnabled(cruise.quietModeEnabled);
       setAutopilot({
         enabled: cruise.enabled,
@@ -332,8 +350,9 @@ export function WorkbenchShell() {
           offset: (libraryPage - 1) * 20,
         });
         if (cancelled) return;
-        setLibraryPageJobs(pageData.items.map((j) => mapServerJobToWeb(j, 90, false)));
+        setLibraryPageJobs(pageData.items.map((j) => mapServerJobToWeb(j)));
         setLibraryTotal(pageData.total);
+        if (!libraryQuery.trim()) setJobCount(pageData.openCount + pageData.closedCount);
         setLibraryOpenCount(pageData.openCount);
         setLibraryClosedCount(pageData.closedCount);
       } catch {
@@ -349,6 +368,44 @@ export function WorkbenchShell() {
   useEffect(() => {
     setSelectedJobIds([]);
   }, [activeTab]);
+
+  useEffect(() => {
+    const hasFiles = (e: globalThis.DragEvent) =>
+      Array.from(e.dataTransfer?.types ?? []).includes('Files');
+
+    const onDragEnter = (e: globalThis.DragEvent) => {
+      if (!hasFiles(e)) return;
+      e.preventDefault();
+      pdfDragDepthRef.current += 1;
+      setIsDraggingPdf(true);
+    };
+    const onDragOver = (e: globalThis.DragEvent) => {
+      if (!hasFiles(e)) return;
+      e.preventDefault();
+    };
+    const onDragLeave = (e: globalThis.DragEvent) => {
+      if (!hasFiles(e)) return;
+      pdfDragDepthRef.current = Math.max(0, pdfDragDepthRef.current - 1);
+      if (pdfDragDepthRef.current === 0) setIsDraggingPdf(false);
+    };
+    const onDrop = (e: globalThis.DragEvent) => {
+      if (!hasFiles(e)) return;
+      e.preventDefault();
+      pdfDragDepthRef.current = 0;
+      setIsDraggingPdf(false);
+    };
+
+    window.addEventListener('dragenter', onDragEnter);
+    window.addEventListener('dragover', onDragOver);
+    window.addEventListener('dragleave', onDragLeave);
+    window.addEventListener('drop', onDrop);
+    return () => {
+      window.removeEventListener('dragenter', onDragEnter);
+      window.removeEventListener('dragover', onDragOver);
+      window.removeEventListener('dragleave', onDragLeave);
+      window.removeEventListener('drop', onDrop);
+    };
+  }, []);
 
   const [settings, setSettings] = useState<WebSettings>({
     activeSection: 'delivery',
@@ -387,7 +444,7 @@ export function WorkbenchShell() {
     return Array.from(map.values());
   }, [recommendedJobs, libraryPageJobs, jobs]);
 
-  const activeJob = visibleTabJobs.find(j => j.id === activeJobId) ?? (activeTab === 'library' ? visibleTabJobs[0] : undefined) ?? allKnownJobs.find((j) => j.id === activeJobId) ?? visibleTabJobs[0] ?? null;
+  const activeJob = visibleTabJobs.find(j => j.id === activeJobId) ?? visibleTabJobs[0] ?? null;
 
   const handleToggleCheck = (jobId: string, shiftKey: boolean) => {
     if (shiftKey && anchorJobId) {
@@ -604,12 +661,97 @@ export function WorkbenchShell() {
   };
 
   const handleOpenSettingsSection = (section: AccountMenuTarget) => {
+    if (section === 'resumes') {
+      if (!authUser) {
+        setAuthModalOpen(true);
+        return;
+      }
+      setResumeLibraryOpen(true);
+      return;
+    }
     setSettingsTab(section);
     setSettings((prev) => ({
       ...prev,
       activeSection: section === 'memory' ? prev.activeSection : section,
       open: true,
     }));
+  };
+
+  const handleUploadResumeFile = async (file: File, announceInChat = false) => {
+    if (!authUser) {
+      setAuthModalOpen(true);
+      return;
+    }
+    setUploadingResume(true);
+    try {
+      const saved = await sdkClient.uploadResumeFile(file);
+      const updatedList = await sdkClient.listResumes();
+      setResumeLibrary(updatedList);
+      setResumeText(saved.content);
+      setSettings((prev) => ({
+        ...prev,
+        delivery: { ...prev.delivery, defaultResumeName: saved.fileName },
+      }));
+      if (announceInChat) {
+        setDockView('chat');
+        setDockSnap('expanded');
+        setMessages((prev) => [
+          ...prev,
+          {
+            id: `${Date.now()}-pdf-u`,
+            role: 'user',
+            content: `已上传简历：${saved.fileName}`,
+            timestamp: new Date().toISOString(),
+          },
+          {
+            id: `${Date.now()}-pdf-a`,
+            role: 'assistant',
+            content: `已完成「${saved.fileName}」解析并设为当前主用简历（${saved.direction} · ${saved.score} 分）。\n核心简评：${saved.summary}${
+              saved.fitRoles.length > 0 ? `\n适配方向：${saved.fitRoles.join(' · ')}` : ''
+            }`,
+            timestamp: new Date().toISOString(),
+          },
+        ]);
+      }
+    } finally {
+      setUploadingResume(false);
+    }
+  };
+
+  const handleSetPrimaryResume = async (id: string) => {
+    const updated = await sdkClient.setPrimaryResume(id);
+    setResumeLibrary(updated);
+    if (updated[0]) {
+      setResumeText(updated[0].content);
+      setSettings((prev) => ({
+        ...prev,
+        delivery: { ...prev.delivery, defaultResumeName: updated[0]!.fileName },
+      }));
+    }
+  };
+
+  const handleReorderResumes = async (orderedIds: string[]) => {
+    const updated = await sdkClient.reorderResumes(orderedIds);
+    setResumeLibrary(updated);
+    if (updated[0]) {
+      setResumeText(updated[0].content);
+      setSettings((prev) => ({
+        ...prev,
+        delivery: { ...prev.delivery, defaultResumeName: updated[0]!.fileName },
+      }));
+    }
+  };
+
+  const handleDeleteResume = async (id: string) => {
+    const res = await sdkClient.deleteResume(id);
+    setResumeLibrary(res.resumes);
+    if (res.resumes[0]) {
+      setResumeText(res.resumes[0].content);
+      setSettings((prev) => ({
+        ...prev,
+        delivery: { ...prev.delivery, defaultResumeName: res.resumes[0]!.fileName },
+      }));
+    }
   };
 
   const handleSaveModel = async (config: ModelConfiguration) => {
@@ -753,7 +895,7 @@ export function WorkbenchShell() {
                 backgroundColor: autopilot.enabled ? mistySkyTokens.accentColor : MISTY_SKY_TEXT_MUTED,
               }}
             />
-            <span>{autopilot.enabled ? (jobs.length > 0 ? `巡航中 · 已入库 ${jobs.length} 岗` : '巡航中 · 待命') : '巡航已暂停'}</span>
+            <span>{autopilot.enabled ? (jobCount > 0 ? `巡航中 · 已入库 ${jobCount} 岗` : '巡航中 · 待命') : '巡航已暂停'}</span>
             <ChevronDown size={13} color={MISTY_SKY_TEXT_SECONDARY} />
           </button>
 
@@ -833,7 +975,7 @@ export function WorkbenchShell() {
               <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
                 {tasks.map((task) => {
                   const isDone = task.status === 'done';
-                  const dotColor = isDone
+                  const dotColor = task.failed ? '#DC2626' : isDone
                     ? '#10B981'
                     : task.status === 'running' && !task.paused
                       ? mistySkyTokens.accentColor
@@ -901,7 +1043,7 @@ export function WorkbenchShell() {
                             flexShrink: 0,
                           }}
                         >
-                          排队中
+                          {task.statusLabel}
                         </span>
                       )}
 
@@ -910,13 +1052,13 @@ export function WorkbenchShell() {
                           style={{
                             padding: '2px 7px',
                             borderRadius: '9999px',
-                            backgroundColor: MISTY_SKY_SUCCESS_BG,
-                            color: MISTY_SKY_SUCCESS_TEXT,
+                            backgroundColor: task.failed ? '#FEF2F2' : MISTY_SKY_SUCCESS_BG,
+                            color: task.failed ? '#B91C1C' : MISTY_SKY_SUCCESS_TEXT,
                             fontSize: '11px',
                             flexShrink: 0,
                           }}
                         >
-                          {task.statusLabel}
+                          {task.failed ? '失败 ' : ''}{task.statusLabel}
                         </span>
                       )}
                     </div>
@@ -1264,6 +1406,9 @@ export function WorkbenchShell() {
               job={activeJob}
               inQueue={activeJob ? queuedJobIds.includes(activeJob.id) : false}
               bottomPaddingPx={dockSnap === 'collapsed' ? 96 : dockSnap === 'maximized' ? 96 : dockHeightPx + 48}
+              showEmptyResumeUpload={Boolean(authUser) && resumeLibrary.length === 0 && !resumeText.trim()}
+              uploadingResume={uploadingResume}
+              onUploadResumeFile={(file) => void handleUploadResumeFile(file, true)}
               onAddToQueue={(id) =>
                 setQueuedJobIds((prev) =>
                   prev.includes(id) ? prev.filter((item) => item !== id) : [...prev, id],
@@ -1294,6 +1439,7 @@ export function WorkbenchShell() {
             activeView={dockView}
             heightPx={dockHeightPx}
             isDraggingJob={isDraggingJob}
+            isDraggingPdf={isDraggingPdf}
             isGenerating={isGenerating}
             messages={messages}
             tasks={tasks}
@@ -1306,6 +1452,11 @@ export function WorkbenchShell() {
               if (!authUser) setAuthModalOpen(true);
             }}
             onDropJobs={analyzeJobsInAgent}
+            onDropPdfFile={(file) => {
+              pdfDragDepthRef.current = 0;
+              setIsDraggingPdf(false);
+              void handleUploadResumeFile(file, true);
+            }}
             onSelectJob={setActiveJobId}
             onToggleTaskPause={(taskId) =>
               setTasks((prev) =>
@@ -1325,6 +1476,49 @@ export function WorkbenchShell() {
           />
         </main>
       </div>
+
+      {isDraggingPdf && (
+        <div
+          style={{
+            position: 'fixed',
+            inset: 0,
+            zIndex: 60,
+            backgroundColor: 'rgba(15, 23, 42, 0.18)',
+            backdropFilter: 'blur(5px)',
+            pointerEvents: 'none',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+          }}
+        >
+          <div
+            style={{
+              padding: '10px 20px',
+              borderRadius: '9999px',
+              backgroundColor: 'rgba(255, 255, 255, 0.94)',
+              border: `1px solid ${mistySkyTokens.dividerColor}`,
+              boxShadow: '0 8px 24px rgba(15, 23, 42, 0.12)',
+              fontSize: '13px',
+              fontWeight: 500,
+              color: mistySkyTokens.textPrimary,
+            }}
+          >
+            ↓ 请将 PDF 简历拖入下方高亮的对话框
+          </div>
+        </div>
+      )}
+
+      <ResumeLibraryModal
+        open={resumeLibraryOpen}
+        resumes={resumeLibrary}
+        uploading={uploadingResume}
+        onUploadFile={(file) => handleUploadResumeFile(file, false)}
+        onSetPrimary={handleSetPrimaryResume}
+        onReorder={handleReorderResumes}
+        onDelete={handleDeleteResume}
+        onCompare={(ids) => sdkClient.compareResumes(ids)}
+        onClose={() => setResumeLibraryOpen(false)}
+      />
 
       <SettingsModal
         settings={settings}
