@@ -1,6 +1,19 @@
 import { useEffect, useMemo, useRef, useState, type DragEvent, type MouseEvent as ReactMouseEvent } from 'react';
-import { ArrowUp, ChevronDown, ChevronRight, ChevronUp, Maximize2, Minimize2, Sparkles } from 'lucide-react';
-import type { AgentDockSnap, AgentDockView } from '@paochi/contracts';
+import {
+  Check,
+  ChevronDown,
+  ChevronRight,
+  ChevronUp,
+  Cpu,
+  Maximize2,
+  Minimize2,
+  Search,
+  Send,
+  Settings,
+  Sparkles,
+  Terminal,
+} from 'lucide-react';
+import type { AgentDockSnap, AgentDockView, AgentRuntimeType, CodexModelOption } from '@paochi/contracts';
 import type { AgentChatMessage, AutonomousTaskItem, DutySlot, WebJobItem } from '../data/workbench-data.ts';
 import {
   mistySkyTokens,
@@ -24,13 +37,20 @@ interface AgentFloatingDrawerProps {
   onSnapChange: (snap: AgentDockSnap) => void;
   onViewChange: (view: AgentDockView) => void;
   onHeightChange: (heightPx: number) => void;
-  onSendMessage: (text: string) => void;
+  onSendMessage: (text: string) => void | Promise<boolean | void>;
   onDropJobs: (jobIds: string[]) => void;
   onDropPdfFile?: (file: File) => void;
   onSelectJob: (jobId: string) => void;
   onToggleTaskPause: (taskId: string) => void;
   onPrioritizeTask: (taskId: string) => void;
   onRequireAuth?: () => void;
+  activeRuntime?: AgentRuntimeType;
+  paochiModelName?: string;
+  codexModelSlug?: string;
+  codexModels?: CodexModelOption[];
+  onSelectRuntime?: (runtime: AgentRuntimeType) => void;
+  onSelectCodexModel?: (modelSlug: string) => void;
+  onOpenAiSettings?: () => void;
 }
 
 interface ConversationTurn {
@@ -59,6 +79,13 @@ export function AgentFloatingDrawer({
   onToggleTaskPause,
   onPrioritizeTask,
   onRequireAuth,
+  activeRuntime = 'paochi',
+  paochiModelName = 'gpt-4o-mini',
+  codexModelSlug = 'gpt-6.1-sol',
+  codexModels = [],
+  onSelectRuntime,
+  onSelectCodexModel,
+  onOpenAiSettings,
 }: AgentFloatingDrawerProps) {
   const [input, setInput] = useState('');
   const [dropActive, setDropActive] = useState(false);
@@ -67,10 +94,58 @@ export function AgentFloatingDrawer({
   const [hoveredSlot, setHoveredSlot] = useState<DutySlot | null>(null);
   const [isResizing, setIsResizing] = useState(false);
   const [phaseLabel, setPhaseLabel] = useState<'正在装配记忆...' | '正在推理决策...'>('正在装配记忆...');
+  const [openMenu, setOpenMenu] = useState<'agent' | 'model' | null>(null);
+  const [modelQuery, setModelQuery] = useState('');
   const hoverExpandTimerRef = useRef<number | null>(null);
   const chatEndRef = useRef<HTMLDivElement | null>(null);
   const sectionRef = useRef<HTMLElement | null>(null);
+  const composerToolbarRef = useRef<HTMLDivElement | null>(null);
   const turnRefs = useRef<Record<string, HTMLDivElement | null>>({});
+
+  const currentModelLabel = activeRuntime === 'codex' ? codexModelSlug : paochiModelName || 'gpt-4o-mini';
+
+  const filteredCodexGroup = useMemo(() => {
+    const q = modelQuery.trim().toLowerCase();
+    return codexModels.filter(
+      (m) =>
+        m.source === 'codex' &&
+        (!q || m.slug.toLowerCase().includes(q) || m.displayName.toLowerCase().includes(q)),
+    );
+  }, [codexModels, modelQuery]);
+
+  const filteredMagpieGroup = useMemo(() => {
+    const q = modelQuery.trim().toLowerCase();
+    return codexModels.filter(
+      (m) =>
+        m.source === 'magpie' &&
+        (!q || m.slug.toLowerCase().includes(q) || m.displayName.toLowerCase().includes(q)),
+    );
+  }, [codexModels, modelQuery]);
+
+  useEffect(() => {
+    if (!openMenu) return;
+    const handlePointerDown = (e: globalThis.MouseEvent) => {
+      if (composerToolbarRef.current && !composerToolbarRef.current.contains(e.target as Node)) {
+        setOpenMenu(null);
+      }
+    };
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setOpenMenu(null);
+    };
+    window.addEventListener('mousedown', handlePointerDown);
+    window.addEventListener('keydown', handleKeyDown);
+    return () => {
+      window.removeEventListener('mousedown', handlePointerDown);
+      window.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [openMenu]);
+
+  const formatMessageTime = (iso?: string) => {
+    if (!iso) return '';
+    const d = new Date(iso);
+    if (Number.isNaN(d.getTime())) return iso.slice(11, 16);
+    return d.toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit', hour12: false });
+  };
 
   useEffect(() => {
     if (!isGenerating) {
@@ -238,8 +313,10 @@ export function AgentFloatingDrawer({
       onViewChange('chat');
       onSnapChange('expanded');
     }
-    onSendMessage(trimmed);
     setInput('');
+    void Promise.resolve(onSendMessage(trimmed)).then(sent => {
+      if (sent === false) setInput(current => current || trimmed);
+    });
   };
 
   const toggleTurn = (turnId: string) => {
@@ -253,6 +330,513 @@ export function AgentFloatingDrawer({
     window.requestAnimationFrame(() => {
       turnRefs.current[turnId]?.scrollIntoView({ behavior: 'smooth', block: 'start' });
     });
+  };
+
+  const renderComposer = (opts: { showExpandButton?: boolean; maximized?: boolean; floating?: boolean } = {}) => {
+    const { showExpandButton = false, maximized = false, floating = false } = opts;
+    return (
+      <div
+        ref={composerToolbarRef}
+        className={
+          floating
+            ? `${isDraggingJob || isDraggingPdf ? 'ms-fab-glow' : ''} ${dropActive ? 'ms-drop-active' : ''}`
+            : undefined
+        }
+        style={{
+          pointerEvents: 'auto',
+          position: 'relative',
+          zIndex: floating && isDraggingPdf ? 65 : undefined,
+          width: floating ? 'min(720px, calc(100% - 48px))' : undefined,
+          maxWidth: !floating && maximized ? '780px' : floating ? undefined : '100%',
+          margin: !floating && maximized ? '0 auto' : undefined,
+          display: 'flex',
+          flexDirection: 'column',
+          gap: '10px',
+          backgroundColor: floating ? 'rgba(255, 255, 255, 0.98)' : '#FFFFFF',
+          backdropFilter: floating ? 'blur(16px)' : undefined,
+          borderRadius: '14px',
+          border:
+            floating && isDraggingPdf
+              ? `2px dashed ${mistySkyTokens.accentColor}`
+              : `1px solid ${mistySkyTokens.dividerColor}`,
+          padding: floating && isDraggingPdf ? '22px 16px' : '12px 14px 10px 14px',
+          boxShadow: floating
+            ? isDraggingPdf
+              ? '0 12px 36px rgba(91, 130, 184, 0.24)'
+              : '0 8px 26px rgba(51, 65, 85, 0.1)'
+            : '0 2px 10px rgba(51, 65, 85, 0.04)',
+          transition: floating ? `all 200ms ${MISTY_SKY_EASING}` : undefined,
+        }}
+      >
+        {floating && isDraggingPdf ? (
+          <div style={{ textAlign: 'center', fontSize: '13px', fontWeight: 600, color: mistySkyTokens.accentColor }}>
+            松手上传至简历库并开始 AI 解析
+          </div>
+        ) : (
+          <>
+            {openMenu === 'agent' && (
+              <div
+                role="menu"
+                aria-label="选择 Agent 运行时"
+                style={{
+                  position: 'absolute',
+                  left: '14px',
+                  bottom: '48px',
+                  width: '176px',
+                  borderRadius: '12px',
+                  backgroundColor: '#FFFFFF',
+                  border: `1px solid ${mistySkyTokens.dividerColor}`,
+                  boxShadow: '0 14px 36px rgba(51, 65, 85, 0.14)',
+                  padding: '6px',
+                  zIndex: 55,
+                  display: 'flex',
+                  flexDirection: 'column',
+                  gap: '2px',
+                }}
+              >
+                {(
+                  [
+                    { key: 'paochi' as const, label: 'Paochi' },
+                    { key: 'codex' as const, label: 'Codex' },
+                  ] as const
+                ).map((item) => {
+                  const selected = activeRuntime === item.key;
+                  return (
+                    <button
+                      key={item.key}
+                      type="button"
+                      role="menuitemradio"
+                      aria-checked={selected}
+                      onClick={() => {
+                        onSelectRuntime?.(item.key);
+                        setOpenMenu(null);
+                      }}
+                      style={{
+                        width: '100%',
+                        textAlign: 'left',
+                        padding: '8px 10px',
+                        borderRadius: '8px',
+                        border: 'none',
+                        backgroundColor: selected ? mistySkyTokens.pillBg : 'transparent',
+                        color: selected ? mistySkyTokens.accentColor : mistySkyTokens.textPrimary,
+                        fontSize: '13px',
+                        fontWeight: selected ? 600 : 500,
+                        cursor: 'pointer',
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'space-between',
+                      }}
+                    >
+                      <span>{item.label}</span>
+                      {selected && <Check size={14} color={mistySkyTokens.accentColor} />}
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+
+            {openMenu === 'model' && (
+              <div
+                role="menu"
+                aria-label="选择模型"
+                style={{
+                  position: 'absolute',
+                  left: '112px',
+                  bottom: '48px',
+                  width: '296px',
+                  maxWidth: 'calc(100% - 24px)',
+                  borderRadius: '12px',
+                  backgroundColor: '#FFFFFF',
+                  border: `1px solid ${mistySkyTokens.dividerColor}`,
+                  boxShadow: '0 14px 36px rgba(51, 65, 85, 0.16)',
+                  padding: '8px',
+                  zIndex: 55,
+                  display: 'flex',
+                  flexDirection: 'column',
+                  gap: '8px',
+                }}
+              >
+                {activeRuntime === 'codex' ? (
+                  <>
+                    <div
+                      style={{
+                        display: 'flex',
+                        alignItems: 'center',
+                        gap: '6px',
+                        padding: '6px 8px',
+                        borderRadius: '8px',
+                        border: `1px solid ${mistySkyTokens.dividerColor}`,
+                        backgroundColor: '#F8FAFC',
+                      }}
+                    >
+                      <Search size={13} color={MISTY_SKY_TEXT_MUTED} />
+                      <input
+                        type="text"
+                        value={modelQuery}
+                        onChange={(e) => setModelQuery(e.target.value)}
+                        placeholder="筛选 Codex / Magpie 模型..."
+                        aria-label="筛选 Codex / Magpie 模型"
+                        style={{
+                          flex: 1,
+                          border: 'none',
+                          outline: 'none',
+                          background: 'transparent',
+                          fontSize: '12px',
+                          color: mistySkyTokens.textPrimary,
+                        }}
+                      />
+                    </div>
+
+                    <div
+                      style={{
+                        maxHeight: '220px',
+                        overflowY: 'auto',
+                        display: 'flex',
+                        flexDirection: 'column',
+                        gap: '4px',
+                      }}
+                    >
+                      {filteredCodexGroup.length > 0 && (
+                        <>
+                          <div
+                            style={{
+                              fontSize: '11px',
+                              fontWeight: 600,
+                              color: MISTY_SKY_TEXT_MUTED,
+                              padding: '4px 8px 2px 8px',
+                            }}
+                          >
+                            Codex 模型
+                          </div>
+                          {filteredCodexGroup.map((m) => {
+                            const selected = codexModelSlug === m.slug;
+                            return (
+                              <button
+                                key={m.slug}
+                                type="button"
+                                role="menuitemradio"
+                                aria-checked={selected}
+                                onClick={() => {
+                                  onSelectCodexModel?.(m.slug);
+                                  setOpenMenu(null);
+                                }}
+                                style={{
+                                  width: '100%',
+                                  textAlign: 'left',
+                                  padding: '7px 8px',
+                                  borderRadius: '8px',
+                                  border: 'none',
+                                  backgroundColor: selected ? mistySkyTokens.pillBg : 'transparent',
+                                  color: selected ? mistySkyTokens.accentColor : mistySkyTokens.textPrimary,
+                                  fontSize: '12px',
+                                  fontWeight: selected ? 600 : 400,
+                                  display: 'flex',
+                                  alignItems: 'center',
+                                  justifyContent: 'space-between',
+                                  gap: '8px',
+                                  cursor: 'pointer',
+                                }}
+                              >
+                                <span
+                                  style={{
+                                    overflow: 'hidden',
+                                    textOverflow: 'ellipsis',
+                                    whiteSpace: 'nowrap',
+                                  }}
+                                >
+                                  {m.slug}
+                                </span>
+                                {selected && <Check size={13} color={mistySkyTokens.accentColor} />}
+                              </button>
+                            );
+                          })}
+                        </>
+                      )}
+
+                      {filteredMagpieGroup.length > 0 && (
+                        <>
+                          <div
+                            style={{
+                              fontSize: '11px',
+                              fontWeight: 600,
+                              color: MISTY_SKY_TEXT_MUTED,
+                              padding: '6px 8px 2px 8px',
+                            }}
+                          >
+                            Magpie 模型
+                          </div>
+                          {filteredMagpieGroup.map((m) => {
+                            const selected = codexModelSlug === m.slug;
+                            return (
+                              <button
+                                key={m.slug}
+                                type="button"
+                                role="menuitemradio"
+                                aria-checked={selected}
+                                onClick={() => {
+                                  onSelectCodexModel?.(m.slug);
+                                  setOpenMenu(null);
+                                }}
+                                style={{
+                                  width: '100%',
+                                  textAlign: 'left',
+                                  padding: '7px 8px',
+                                  borderRadius: '8px',
+                                  border: 'none',
+                                  backgroundColor: selected ? mistySkyTokens.pillBg : 'transparent',
+                                  color: selected ? mistySkyTokens.accentColor : mistySkyTokens.textPrimary,
+                                  fontSize: '12px',
+                                  fontWeight: selected ? 600 : 400,
+                                  display: 'flex',
+                                  alignItems: 'center',
+                                  justifyContent: 'space-between',
+                                  gap: '8px',
+                                  cursor: 'pointer',
+                                }}
+                              >
+                                <span
+                                  style={{
+                                    overflow: 'hidden',
+                                    textOverflow: 'ellipsis',
+                                    whiteSpace: 'nowrap',
+                                  }}
+                                >
+                                  {m.slug}
+                                </span>
+                                {selected && <Check size={13} color={mistySkyTokens.accentColor} />}
+                              </button>
+                            );
+                          })}
+                        </>
+                      )}
+
+                      {filteredCodexGroup.length === 0 && filteredMagpieGroup.length === 0 && (
+                        <div style={{ padding: '12px 8px', textAlign: 'center', fontSize: '12px', color: MISTY_SKY_TEXT_MUTED }}>
+                          未找到匹配模型
+                        </div>
+                      )}
+                    </div>
+                  </>
+                ) : (
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
+                    <div
+                      style={{
+                        fontSize: '11px',
+                        fontWeight: 600,
+                        color: MISTY_SKY_TEXT_MUTED,
+                        padding: '2px 6px',
+                      }}
+                    >
+                      Paochi 当前模型
+                    </div>
+                    <div
+                      style={{
+                        padding: '7px 8px',
+                        borderRadius: '8px',
+                        backgroundColor: mistySkyTokens.pillBg,
+                        color: mistySkyTokens.accentColor,
+                        fontSize: '12px',
+                        fontWeight: 600,
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'space-between',
+                      }}
+                    >
+                      <span>{paochiModelName || 'gpt-4o-mini'}</span>
+                      <Check size={13} />
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setOpenMenu(null);
+                        onOpenAiSettings?.();
+                      }}
+                      style={{
+                        width: '100%',
+                        padding: '7px 8px',
+                        borderRadius: '8px',
+                        border: `1px solid ${mistySkyTokens.dividerColor}`,
+                        backgroundColor: '#FFFFFF',
+                        color: MISTY_SKY_TEXT_SECONDARY,
+                        fontSize: '12px',
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                        gap: '6px',
+                        cursor: 'pointer',
+                      }}
+                    >
+                      <Settings size={12} />
+                      <span>前往 AI 配置修改模型</span>
+                    </button>
+                  </div>
+                )}
+              </div>
+            )}
+
+            <input
+              type="text"
+              value={input}
+              placeholder={`向 ${activeRuntime === 'codex' ? 'Codex' : 'Paochi'} (${currentModelLabel}) 发送指令... (按 Enter 发送)`}
+              onClick={() => onRequireAuth?.()}
+              onChange={(e) => setInput(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') handleSubmit();
+              }}
+              aria-label={floating ? 'Agent 对话输入' : 'Agent 输入'}
+              style={{
+                width: '100%',
+                border: 'none',
+                outline: 'none',
+                fontSize: '13px',
+                background: 'transparent',
+                color: mistySkyTokens.textPrimary,
+              }}
+            />
+
+            <div
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                gap: '8px',
+                paddingTop: '8px',
+                borderTop: `1px solid ${mistySkyTokens.dividerColor}`,
+              }}
+            >
+              <div style={{ display: 'flex', alignItems: 'center', gap: '8px', minWidth: 0 }}>
+                <button
+                  type="button"
+                  aria-label="选择 Agent"
+                  aria-expanded={openMenu === 'agent'}
+                  onClick={() => setOpenMenu((prev) => (prev === 'agent' ? null : 'agent'))}
+                  style={{
+                    height: '28px',
+                    padding: '0 10px',
+                    borderRadius: '9999px',
+                    border:
+                      openMenu === 'agent'
+                        ? `1px solid ${mistySkyTokens.accentColor}`
+                        : `1px solid ${mistySkyTokens.dividerColor}`,
+                    backgroundColor: openMenu === 'agent' ? mistySkyTokens.pillBg : '#F8FAFC',
+                    color: mistySkyTokens.textPrimary,
+                    fontSize: '12px',
+                    fontWeight: 600,
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: '6px',
+                    cursor: 'pointer',
+                    flexShrink: 0,
+                  }}
+                >
+                  <span
+                    style={{
+                      width: '6px',
+                      height: '6px',
+                      borderRadius: '9999px',
+                      backgroundColor: activeRuntime === 'codex' ? '#16A34A' : mistySkyTokens.accentColor,
+                    }}
+                  />
+                  <span>{activeRuntime === 'codex' ? 'Codex' : 'Paochi'}</span>
+                  <ChevronDown size={12} color={MISTY_SKY_TEXT_MUTED} />
+                </button>
+
+                <button
+                  type="button"
+                  aria-label="选择模型"
+                  aria-expanded={openMenu === 'model'}
+                  onClick={() => {
+                    setModelQuery('');
+                    setOpenMenu((prev) => (prev === 'model' ? null : 'model'));
+                  }}
+                  style={{
+                    height: '28px',
+                    maxWidth: '240px',
+                    padding: '0 10px',
+                    borderRadius: '9999px',
+                    border:
+                      openMenu === 'model'
+                        ? `1px solid ${mistySkyTokens.accentColor}`
+                        : `1px solid ${mistySkyTokens.dividerColor}`,
+                    backgroundColor: openMenu === 'model' ? mistySkyTokens.pillBg : '#F8FAFC',
+                    color: openMenu === 'model' ? mistySkyTokens.accentColor : MISTY_SKY_TEXT_SECONDARY,
+                    fontSize: '12px',
+                    fontWeight: 500,
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: '6px',
+                    cursor: 'pointer',
+                  }}
+                >
+                  <Cpu size={12} style={{ flexShrink: 0 }} />
+                  <span
+                    style={{
+                      overflow: 'hidden',
+                      textOverflow: 'ellipsis',
+                      whiteSpace: 'nowrap',
+                    }}
+                  >
+                    {currentModelLabel}
+                  </span>
+                  <ChevronDown size={12} style={{ flexShrink: 0 }} />
+                </button>
+              </div>
+
+              <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexShrink: 0 }}>
+                {showExpandButton && (
+                  <button
+                    type="button"
+                    aria-label="展开对话"
+                    onClick={() => {
+                      onViewChange('chat');
+                      onSnapChange('expanded');
+                    }}
+                    style={{
+                      width: '28px',
+                      height: '28px',
+                      borderRadius: '9999px',
+                      border: `1px solid ${mistySkyTokens.dividerColor}`,
+                      backgroundColor: mistySkyTokens.canvasBg,
+                      color: MISTY_SKY_TEXT_SECONDARY,
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                      cursor: 'pointer',
+                    }}
+                  >
+                    <ChevronUp size={14} />
+                  </button>
+                )}
+
+                <button
+                  type="button"
+                  aria-label="发送"
+                  onClick={handleSubmit}
+                  style={{
+                    height: '30px',
+                    padding: '0 14px',
+                    borderRadius: '9999px',
+                    border: 'none',
+                    backgroundColor: mistySkyTokens.accentColor,
+                    color: '#FFFFFF',
+                    fontSize: '12px',
+                    fontWeight: 500,
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    gap: '5px',
+                    cursor: 'pointer',
+                  }}
+                >
+                  <span>发送</span>
+                  <Send size={12} />
+                </button>
+              </div>
+            </div>
+          </>
+        )}
+      </div>
+    );
   };
 
   if (snap === 'collapsed') {
@@ -272,119 +856,7 @@ export function AgentFloatingDrawer({
           pointerEvents: 'none',
         }}
       >
-        <div
-          className={`${isDraggingJob || isDraggingPdf ? 'ms-fab-glow' : ''} ${dropActive ? 'ms-drop-active' : ''}`}
-          style={{
-            pointerEvents: 'auto',
-            position: 'relative',
-            zIndex: isDraggingPdf ? 65 : undefined,
-            width: 'min(680px, calc(100% - 48px))',
-            height: isDraggingPdf ? '68px' : '48px',
-            padding: '0 12px 0 16px',
-            borderRadius: '9999px',
-            backgroundColor: 'rgba(255, 255, 255, 0.96)',
-            backdropFilter: 'blur(16px)',
-            border: isDraggingPdf
-              ? `2px dashed ${mistySkyTokens.accentColor}`
-              : `1px solid ${mistySkyTokens.dividerColor}`,
-            boxShadow: isDraggingPdf
-              ? '0 12px 36px rgba(91, 130, 184, 0.24)'
-              : '0 8px 26px rgba(51, 65, 85, 0.1)',
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: isDraggingPdf ? 'center' : undefined,
-            gap: '10px',
-            transition: `all 200ms ${MISTY_SKY_EASING}`,
-          }}
-        >
-          {isDraggingPdf ? (
-            <span style={{ fontSize: '13px', fontWeight: 600, color: mistySkyTokens.accentColor }}>
-              松手上传至简历库并开始 AI 解析
-            </span>
-          ) : (
-            <>
-          <span
-            style={{
-              width: '28px',
-              height: '28px',
-              borderRadius: '9999px',
-              backgroundColor: mistySkyTokens.pillBg,
-              color: mistySkyTokens.accentColor,
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'center',
-              flexShrink: 0,
-            }}
-          >
-            <Sparkles size={14} />
-          </span>
-
-          <input
-            type="text"
-            value={input}
-            onFocus={() => onRequireAuth?.()}
-            onClick={() => onRequireAuth?.()}
-            onChange={(e) => setInput(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === 'Enter') handleSubmit();
-            }}
-            aria-label="Agent 对话输入"
-            style={{
-              flex: 1,
-              border: 'none',
-              outline: 'none',
-              fontSize: '13px',
-              background: 'transparent',
-            }}
-          />
-
-          <button
-            type="button"
-            aria-label="展开对话"
-            onClick={() => {
-              onViewChange('chat');
-              onSnapChange('expanded');
-            }}
-            style={{
-              width: '28px',
-              height: '28px',
-              borderRadius: '9999px',
-              border: `1px solid ${mistySkyTokens.dividerColor}`,
-              backgroundColor: mistySkyTokens.canvasBg,
-              color: MISTY_SKY_TEXT_SECONDARY,
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'center',
-              cursor: 'pointer',
-              flexShrink: 0,
-            }}
-          >
-            <ChevronUp size={14} />
-          </button>
-
-          <button
-            type="button"
-            aria-label="发送"
-            onClick={handleSubmit}
-            style={{
-              width: '32px',
-              height: '32px',
-              borderRadius: '9999px',
-              border: 'none',
-              backgroundColor: mistySkyTokens.accentColor,
-              color: '#FFFFFF',
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'center',
-              cursor: 'pointer',
-              flexShrink: 0,
-            }}
-          >
-            <ArrowUp size={15} />
-          </button>
-            </>
-          )}
-        </div>
+        {renderComposer({ showExpandButton: true, floating: true })}
       </div>
     );
   }
@@ -830,24 +1302,67 @@ export function AgentFloatingDrawer({
                           </div>
                         )}
 
-                        {turn.assistant && (
-                          <div
-                            style={{
-                              alignSelf: 'flex-start',
-                              maxWidth: '86%',
-                              padding: isMaximized ? '12px 16px' : '10px 14px',
-                              borderRadius: '12px',
-                              fontSize: '13px',
-                              lineHeight: isMaximized ? 1.75 : 1.65,
-                              whiteSpace: 'pre-line',
-                              backgroundColor: '#FFFFFF',
-                              color: mistySkyTokens.textPrimary,
-                              border: `1px solid ${mistySkyTokens.dividerColor}`,
-                            }}
-                          >
-                            {turn.assistant.content}
-                          </div>
-                        )}
+                        {turn.assistant && (() => {
+                          const msgRuntime: AgentRuntimeType = turn.assistant.runtimeType ?? 'paochi';
+                          const msgModel =
+                            turn.assistant.modelLabel ??
+                            (msgRuntime === 'codex' ? codexModelSlug : paochiModelName || 'gpt-4o-mini');
+                          const isCodexMsg = msgRuntime === 'codex';
+                          const timeLabel = formatMessageTime(turn.assistant.timestamp);
+
+                          return (
+                            <div
+                              style={{
+                                alignSelf: 'flex-start',
+                                maxWidth: '86%',
+                                display: 'flex',
+                                flexDirection: 'column',
+                                gap: '5px',
+                              }}
+                            >
+                              <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                                <span
+                                  style={{
+                                    display: 'inline-flex',
+                                    alignItems: 'center',
+                                    gap: '4px',
+                                    padding: '2px 8px',
+                                    borderRadius: '9999px',
+                                    fontSize: '11px',
+                                    fontWeight: 600,
+                                    backgroundColor: isCodexMsg ? '#ECFDF5' : mistySkyTokens.pillBg,
+                                    color: isCodexMsg ? '#15803D' : mistySkyTokens.accentColor,
+                                  }}
+                                >
+                                  {isCodexMsg ? <Terminal size={11} /> : <Sparkles size={11} />}
+                                  <span>
+                                    {isCodexMsg ? 'Codex' : 'Paochi'} · {msgModel}
+                                  </span>
+                                </span>
+                                {timeLabel && (
+                                  <span style={{ fontSize: '11px', color: MISTY_SKY_TEXT_MUTED }}>
+                                    {timeLabel}
+                                  </span>
+                                )}
+                              </div>
+
+                              <div
+                                style={{
+                                  padding: isMaximized ? '12px 16px' : '10px 14px',
+                                  borderRadius: '12px',
+                                  fontSize: '13px',
+                                  lineHeight: isMaximized ? 1.75 : 1.65,
+                                  whiteSpace: 'pre-line',
+                                  backgroundColor: '#FFFFFF',
+                                  color: mistySkyTokens.textPrimary,
+                                  border: `1px solid ${mistySkyTokens.dividerColor}`,
+                                }}
+                              >
+                                {turn.assistant.content}
+                              </div>
+                            </div>
+                          );
+                        })()}
                       </>
                     )}
                   </div>
@@ -958,59 +1473,9 @@ export function AgentFloatingDrawer({
         )}
 
         {activeView === 'chat' && (
-        <div style={{ padding: '10px 16px 12px 16px', borderTop: `1px solid ${mistySkyTokens.dividerColor}` }}>
-          <div
-            style={{
-              maxWidth: isMaximized ? '780px' : '100%',
-              margin: isMaximized ? '0 auto' : undefined,
-              display: 'flex',
-              alignItems: 'center',
-              gap: '8px',
-              backgroundColor: '#FFFFFF',
-              borderRadius: '12px',
-              border: `1px solid ${mistySkyTokens.dividerColor}`,
-              padding: '6px 8px 6px 14px',
-            }}
-          >
-            <input
-              type="text"
-              value={input}
-              onFocus={() => onRequireAuth?.()}
-              onClick={() => onRequireAuth?.()}
-              onChange={(e) => setInput(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === 'Enter') handleSubmit();
-              }}
-              aria-label="Agent 输入"
-              style={{
-                flex: 1,
-                border: 'none',
-                outline: 'none',
-                fontSize: '13px',
-                background: 'transparent',
-              }}
-            />
-            <button
-              type="button"
-              aria-label="发送"
-              onClick={handleSubmit}
-              style={{
-                width: '30px',
-                height: '30px',
-                borderRadius: '9999px',
-                border: 'none',
-                backgroundColor: mistySkyTokens.accentColor,
-                color: '#FFFFFF',
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'center',
-                cursor: 'pointer',
-              }}
-            >
-              <ArrowUp size={15} />
-            </button>
+          <div style={{ padding: '10px 16px 12px 16px', borderTop: `1px solid ${mistySkyTokens.dividerColor}` }}>
+            {renderComposer({ maximized: isMaximized })}
           </div>
-        </div>
         )}
       </section>
     </>

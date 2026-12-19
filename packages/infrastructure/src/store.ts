@@ -7,6 +7,7 @@ import { isDeepStrictEqual } from 'node:util';
 import {
   companyDirectoryInputSchema, companyDirectorySchema, messageSchema, preferenceSchema, resumeSchema, sessionSchema, syncEventOutput,
   type CompanyDirectory, type CompanyDirectoryInput, type CompanyStorePort,
+  companyRoleEvidenceSchema, cruiseStateSchema, type CompanyRoleEvidence, type CruiseState,
   type Message, type Preference, type PreferenceStorePort, type Resume, type ResumeStorePort, type Session, type SnapshotStorePort,
   checkpointSchema, jobBatchSchema, jobExportSchema, jobSchema, jobQuerySchema, runSchema, taskSchema, toolExecutionSchema,
   recommendationSchema, recommendationStatusSchema, type Recommendation, type RecommendationStatus, type RecommendationStorePort,
@@ -139,6 +140,15 @@ export class SqliteStore implements RuntimeStorePort, JobBatchStorePort, JobStor
         CREATE INDEX IF NOT EXISTS idx_companies_name ON companies(name);
         CREATE INDEX IF NOT EXISTS idx_companies_search_schedule ON companies(last_searched_at ASC, status);
 
+        CREATE TABLE IF NOT EXISTS company_role_evidence (
+          company TEXT NOT NULL, source TEXT NOT NULL, payload TEXT NOT NULL,
+          PRIMARY KEY(company, source)
+        );
+        CREATE TABLE IF NOT EXISTS user_cruise_state (
+          owner TEXT NOT NULL, role TEXT NOT NULL, company TEXT NOT NULL, payload TEXT NOT NULL,
+          PRIMARY KEY(owner, role, company)
+        );
+
         CREATE TABLE IF NOT EXISTS recommendations (
           id TEXT PRIMARY KEY NOT NULL,
           job_id TEXT NOT NULL,
@@ -159,6 +169,11 @@ export class SqliteStore implements RuntimeStorePort, JobBatchStorePort, JobStor
           updated_at TEXT NOT NULL
         );
 
+        CREATE TABLE IF NOT EXISTS codex_threads (
+          user_id TEXT NOT NULL, session_id TEXT NOT NULL, thread_id TEXT NOT NULL UNIQUE,
+          cwd TEXT NOT NULL, model_slug TEXT NOT NULL, reasoning_effort TEXT NOT NULL,
+          PRIMARY KEY (user_id, session_id)
+        );
         CREATE TABLE IF NOT EXISTS messages (
           id TEXT PRIMARY KEY NOT NULL,
           session_id TEXT NOT NULL,
@@ -203,6 +218,9 @@ export class SqliteStore implements RuntimeStorePort, JobBatchStorePort, JobStor
           FOREIGN KEY(user_id) REFERENCES users(id)
         );
       `);
+      if (!this.db.prepare("SELECT 1 FROM pragma_table_info('codex_threads') WHERE name='last_synced_seq'").get()) {
+        this.db.exec('ALTER TABLE codex_threads ADD COLUMN last_synced_seq INTEGER NOT NULL DEFAULT 0');
+      }
       try {
         this.db.exec("ALTER TABLE companies ADD COLUMN internship_url TEXT;");
       } catch {}
@@ -419,6 +437,31 @@ export class SqliteStore implements RuntimeStorePort, JobBatchStorePort, JobStor
         updatedAt: now,
       });
     });
+  }
+
+  recordCompanyRole(item: CompanyRoleEvidence): void {
+    const value = companyRoleEvidenceSchema.parse(item);
+    this.db.prepare(`INSERT INTO company_role_evidence VALUES (?, ?, ?)
+      ON CONFLICT(company, source) DO UPDATE SET payload=excluded.payload
+      WHERE json_extract(excluded.payload,'$.observedAt') >= json_extract(payload,'$.observedAt')`)
+      .run(value.company, value.source, JSON.stringify(value));
+  }
+
+  listCompanyRoles(): CompanyRoleEvidence[] {
+    return this.db.prepare('SELECT payload FROM company_role_evidence ORDER BY json_extract(payload, \'$.observedAt\') DESC')
+      .all().map(row => companyRoleEvidenceSchema.parse(JSON.parse(String(row.payload))));
+  }
+
+  getCruiseState(owner: string, role: string): CruiseState[] {
+    return this.db.prepare('SELECT payload FROM user_cruise_state WHERE owner=? AND role=?')
+      .all(owner, role).map(row => cruiseStateSchema.parse(JSON.parse(String(row.payload))));
+  }
+
+  saveCruiseState(owner: string, state: CruiseState): void {
+    const value = cruiseStateSchema.parse(state);
+    this.db.prepare(`INSERT INTO user_cruise_state VALUES (?,?,?,?)
+      ON CONFLICT(owner,role,company) DO UPDATE SET payload=excluded.payload`)
+      .run(owner, value.role, value.company, JSON.stringify(value));
   }
 
   async listCompanies(limit = 100): Promise<CompanyDirectory[]> {
@@ -919,6 +962,36 @@ export class SqliteStore implements RuntimeStorePort, JobBatchStorePort, JobStor
     return rows.map((r) => sessionSchema.parse(JSON.parse(r.payload)));
   }
 
+  codexSessionIds(userId: string) {
+    return this.db.prepare('SELECT session_id FROM codex_threads WHERE user_id=?').all(userId)
+      .map(row => String(row.session_id));
+  }
+
+  getCodexThread(userId: string, sessionId: string) {
+    return this.db.prepare(`SELECT thread_id AS codexThreadId, cwd, model_slug AS modelSlug,
+      reasoning_effort AS reasoningEffort, last_synced_seq AS lastSyncedSeq FROM codex_threads WHERE user_id=? AND session_id=?`)
+      .get(userId, sessionId) as { codexThreadId: string; lastSyncedSeq: number; cwd: string; modelSlug: string; reasoningEffort: string } | undefined;
+  }
+
+  saveCodexThread(userId: string, sessionId: string, threadId: string, cwd: string, model: string, effort: string) {
+    this.db.prepare(`INSERT INTO codex_threads (user_id, session_id, thread_id, cwd, model_slug, reasoning_effort)
+      VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT(user_id, session_id) DO UPDATE SET
+      last_synced_seq=CASE WHEN thread_id=excluded.thread_id THEN last_synced_seq ELSE 0 END,
+      thread_id=excluded.thread_id, cwd=excluded.cwd, model_slug=excluded.model_slug, reasoning_effort=excluded.reasoning_effort`)
+      .run(userId, sessionId, threadId, cwd, model, effort);
+  }
+
+  codexHistory(userId: string, sessionId: string, after: number) {
+    const rows = this.db.prepare(`SELECT seq, payload FROM messages WHERE user_id=? AND session_id=? AND seq>? ORDER BY seq`)
+      .all(userId, sessionId, after) as { seq: number; payload: string }[];
+    return rows.map(row => ({ seq: row.seq, message: messageSchema.parse(JSON.parse(row.payload)) }));
+  }
+
+  markCodexSynced(userId: string, sessionId: string, threadId: string, seq: number) {
+    this.db.prepare(`UPDATE codex_threads SET last_synced_seq=max(last_synced_seq, ?)
+      WHERE user_id=? AND session_id=? AND thread_id=?`).run(seq, userId, sessionId, threadId);
+  }
+
   async getMessages(sessionId: string, limit = 100, userId = 'default'): Promise<Message[]> {
     const rows = this.db
       .prepare('SELECT payload FROM messages WHERE session_id = ? AND user_id = ? ORDER BY seq ASC LIMIT ?')
@@ -928,7 +1001,8 @@ export class SqliteStore implements RuntimeStorePort, JobBatchStorePort, JobStor
 
   async listAllMessages(limit = 200, userId = 'default'): Promise<Message[]> {
     const rows = this.db
-      .prepare('SELECT payload FROM messages WHERE user_id = ? ORDER BY seq ASC LIMIT ?')
+      .prepare(`SELECT payload FROM (SELECT payload, rowid AS position FROM messages WHERE user_id = ?
+        ORDER BY rowid DESC LIMIT ?) ORDER BY position`)
       .all(userId, limit) as Array<{ payload: string }>;
     return rows.map((r) => messageSchema.parse(JSON.parse(r.payload)));
   }

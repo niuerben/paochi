@@ -1,11 +1,15 @@
 import { describe, expect, it } from 'vitest';
 import {
   MISTY_SKY_THEME_TOKENS,
+  messageInput, messageSchema,
   agentDockStateSchema,
   agentDrawerStateSchema,
+  agentRuntimeTypeSchema,
   autopilotConfigSchema,
   batchQueueActionSchema,
   batchQueueStateSchema,
+  codexCatalogStateSchema,
+  codexReasoningEffortSchema,
   dragPayloadSchema,
   dropTargetSchema,
   mistySkyThemeTokensSchema,
@@ -113,5 +117,34 @@ describe('Web workbench contracts', () => {
     expect(workbench.activeTab).toBe('direct');
     expect(workbench.agentDrawer.expanded).toBe(false);
     expect(workbench.settings.activeSection).toBe('delivery');
+    expect(workbench.settings.ai.activeRuntime).toBe('paochi');
+    expect(workbench.settings.ai.codexConfig.reasoningEffort).toBe('medium');
   });
+
+  it('validates dual-agent runtime selection and Codex + Magpie model catalog', () => {
+    expect(agentRuntimeTypeSchema.parse('codex')).toBe('codex');
+    expect(codexReasoningEffortSchema.parse('high')).toBe('high');
+
+    const catalog = codexCatalogStateSchema.parse({
+      connected: true,
+      models: [
+        { slug: 'gpt-6.1-sol', displayName: 'GPT-6.1-Sol', source: 'codex', defaultReasoningLevel: 'medium' },
+        { slug: 'agentrouter/claude-opus-4-8', displayName: 'Claude Opus 4.8', source: 'magpie', defaultReasoningLevel: null },
+      ],
+    });
+    expect(catalog.models).toHaveLength(2);
+    expect(catalog.models[1]?.source).toBe('magpie');
+  });
+});
+
+it('保留 Codex 消息参数和归属并兼容旧消息', () => {
+  const input = { text: '你好', runtimeType: 'codex', modelSlug: 'gpt-6.3-astra', reasoningEffort: 'medium' };
+  expect(messageInput.parse(input)).toEqual(input);
+  expect(messageInput.safeParse({ ...input, reasoningEffort: 'invalid' }).success).toBe(false);
+  const now = new Date().toISOString();
+  const old = { id: crypto.randomUUID(), version: 1, sessionId: crypto.randomUUID(), createdAt: now,
+    updatedAt: now, role: 'assistant', text: '你好' };
+  expect(messageSchema.parse(old)).toEqual(old);
+  const msg = { ...old, runtimeType: 'codex', modelLabel: input.modelSlug, codexThreadId: crypto.randomUUID() };
+  expect(messageSchema.parse(msg)).toEqual(msg);
 });

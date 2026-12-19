@@ -3,6 +3,7 @@ import {
   apiResponseSchema,
   type ApiOutputRoute,
   type AuthCredentialsInput,
+  type messageInput,
   type ModelConfiguration,
 } from '@paochi/contracts';
 import type { z } from 'zod';
@@ -121,7 +122,8 @@ export class PaochiClient {
     });
   }
 
-  sendMessage(input: { text: string; sessionId?: string }) {
+  sendMessage(input: Pick<z.input<typeof messageInput>,
+    'text' | 'runtimeType' | 'modelSlug' | 'reasoningEffort'> & { sessionId?: string }) {
     return this.request('POST sessions/messages', 'sessions/messages', {
       body: JSON.stringify(input),
     });

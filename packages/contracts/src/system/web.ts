@@ -103,6 +103,38 @@ export type BatchQueueState = z.infer<typeof batchQueueStateSchema>;
 export const webSettingsSectionSchema = z.enum(['delivery', 'ai']);
 export type WebSettingsSection = z.infer<typeof webSettingsSectionSchema>;
 
+export const agentRuntimeTypeSchema = z.enum(['paochi', 'codex']);
+export type AgentRuntimeType = z.infer<typeof agentRuntimeTypeSchema>;
+
+export const codexReasoningEffortSchema = z.enum(['low', 'medium', 'high']);
+export type CodexReasoningEffort = z.infer<typeof codexReasoningEffortSchema>;
+
+export const codexModelSourceSchema = z.enum(['codex', 'magpie']);
+export type CodexModelSource = z.infer<typeof codexModelSourceSchema>;
+
+export const codexModelOptionSchema = z.object({
+  slug: z.string().trim().min(1),
+  displayName: z.string().trim().min(1),
+  source: codexModelSourceSchema,
+  supportedReasoningLevels: z.array(z.string()).optional(),
+  defaultReasoningLevel: codexReasoningEffortSchema.nullable().optional(),
+});
+export type CodexModelOption = z.infer<typeof codexModelOptionSchema>;
+
+export const codexRuntimeConfigSchema = z.object({
+  modelSlug: z.string().trim().min(1).default('gpt-6.1-sol'),
+  reasoningEffort: codexReasoningEffortSchema.default('medium'),
+});
+export type CodexRuntimeConfig = z.infer<typeof codexRuntimeConfigSchema>;
+
+export const codexCatalogStateSchema = z.object({
+  connected: z.boolean().default(false),
+  cliVersion: z.string().optional(),
+  models: z.array(codexModelOptionSchema).default([]),
+  syncedAt: z.string().optional(),
+});
+export type CodexCatalogState = z.infer<typeof codexCatalogStateSchema>;
+
 export const webSettingsSchema = z.object({
   activeSection: webSettingsSectionSchema.default('delivery'),
   open: z.boolean().default(false),
@@ -112,7 +144,12 @@ export const webSettingsSchema = z.object({
     confirmBeforeDirectApply: z.boolean().default(true),
   }),
   ai: z.object({
+    activeRuntime: agentRuntimeTypeSchema.default('paochi'),
     modelConfig: modelConfigurationInput.optional(),
+    codexConfig: codexRuntimeConfigSchema.default({
+      modelSlug: 'gpt-6.1-sol',
+      reasoningEffort: 'medium',
+    }),
     greetingTemplate: z.string().max(2000).default(''),
     selectionActions: z.array(z.string().trim().min(1).max(32)).max(5).default([]),
   }),

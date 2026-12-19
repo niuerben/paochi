@@ -1,7 +1,10 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
-import { Hono } from 'hono';
+import { Hono, type Context } from 'hono';
+import { streamSSE } from 'hono/streaming';
+import { CodexThreadBusy, runCodexTurn, syncCodexThreadToPaochi } from '../../../../packages/agent/src/codex.js';
+import { CodexAppServerBridge } from '../../../../packages/infrastructure/src/codex-app-server.js';
 import {
   SYSTEM_BACKGROUND_SESSION_ID,
   authCredentialsInput,
@@ -21,7 +24,8 @@ import {
   type ModelPort as ModelPortContract,
   type Session,
 } from '@paochi/contracts';
-import { buildSearchProfile, scoreJobMatch } from '../../../../packages/agent/src/recommendation.js';
+import { planCruise, classifyRole } from '../../../../packages/agent/src/cruise.js';
+import { buildSearchProfile, scoreJobMatch, evaluateMatch } from '../../../../packages/agent/src/recommendation.js';
 import { MainAgent } from '../../../../packages/agent/src/runtime.js';
 import { SqliteStore } from '../../../../packages/infrastructure/src/store.js';
 import { ModelPort } from '../../../../packages/infrastructure/src/model.js';
@@ -185,6 +189,9 @@ export function createServerApp(options: ServerAppOptions) {
       if (user.id === GUEST_USER_ID) return c.json(fail('UNAUTHENTICATED', '请先登录'), 401);
       const body = Buffer.from(await c.req.arrayBuffer());
       if (resolveUserId(c.req.header('cookie')) !== user.id) return c.json(fail('UNAUTHENTICATED', '请先登录'), 401);
+      if (c.req.path === '/api/v1/sessions/messages' && (await c.req.json().catch(() => null))?.runtimeType === 'codex') {
+        return next();
+      }
       return options.agents.dispatchAgentRequest({
         user, path: c.req.path, body, contentType: c.req.header('content-type') ?? 'application/json',
       });
@@ -265,9 +272,19 @@ export function createServerApp(options: ServerAppOptions) {
     );
   });
 
-  app.get('/api/v1/system/state', async (c) => {
+  const nextPull = new Map<string, number>();
+  const refreshCodex = (userId: string) => {
+    if (userId === GUEST_USER_ID || Date.now() < (nextPull.get(userId) ?? 0)) return;
+    nextPull.set(userId, Date.now() + 15000);
+    for (const sessionId of store.codexSessionIds(userId)) {
+      void syncCodexThreadToPaochi(store, userId, sessionId).catch(() => {});
+    }
+  };
+
+  const getState = async (c: Context) => {
     const user = resolveUser(c.req.header('cookie'));
     const userId = user.id;
+    refreshCodex(userId);
     const now = new Date().toISOString();
     const [pref, res, rawJobs, sessions, messages, tasks] = await Promise.all([
       store.getLatestPreference(userId),
@@ -278,7 +295,10 @@ export function createServerApp(options: ServerAppOptions) {
       store.listTasksByUser(userId, 100),
     ]);
     const profile = buildSearchProfile({ preference: pref, resume: res });
-    const jobs = rawJobs.map(job => ({ ...job, matchScore: scoreJobMatch(job, { profile }) }));
+    const jobs = rawJobs.map(job => {
+      const match = evaluateMatch(job, profile);
+      return { ...job, matchScore: match.score, matchEvidence: match.evidence };
+    });
 
     const fallbackPref = {
       id: DEFAULT_PREF_ID,
@@ -334,10 +354,13 @@ export function createServerApp(options: ServerAppOptions) {
         modelReady: configured,
       }),
     );
-  });
+  };
+  app.get('/api/v1/system/state', getState);
+  app.get('/api/v1/state', getState);
 
   app.get('/api/v1/sync', async (c) => {
     const userId = resolveUserId(c.req.header('cookie'));
+    refreshCodex(userId);
     const rawAfter = c.req.query('after') ?? '0';
     const after = Number(rawAfter);
     if (!Number.isSafeInteger(after) || after < 0) {
@@ -480,14 +503,66 @@ export function createServerApp(options: ServerAppOptions) {
     return c.json(ok(messages));
   });
 
-  app.post('/api/v1/sessions/messages', async (c) => {
+  let catalog: ReturnType<CodexAppServerBridge['catalog']> | undefined;
+  app.get('/api/runtimes/codex/models', async c => {
+    if (!catalog || c.req.query('refresh') === '1') catalog = new CodexAppServerBridge().catalog();
+    return c.json(await catalog);
+  });
+
+  const subscribers = new Map<string, Set<(event: string, data: string) => void>>();
+  const publishCodexEvent = (userId: string, event: string, params: unknown) => {
+    for (const send of subscribers.get(userId) ?? []) send(event, JSON.stringify(params));
+  };
+  app.get('/api/runtimes/codex/events', c => {
     const userId = resolveUserId(c.req.header('cookie'));
-    const body = (await c.req.json()) as { text?: string; sessionId?: string };
-    const parsed = messageInput.safeParse({ text: body.text });
+    if (userId === GUEST_USER_ID) return c.json(fail('UNAUTHENTICATED', '请先登录'), 401);
+    return streamSSE(c, async stream => {
+      const listeners = subscribers.get(userId) ?? new Set();
+      subscribers.set(userId, listeners);
+      const send = (event: string, data: string) => { void stream.writeSSE({ event, data }); };
+      listeners.add(send);
+      try {
+        await new Promise<void>(resolve => {
+          stream.onAbort(resolve);
+          send('ready', '{}');
+        });
+      } finally {
+        listeners.delete(send);
+        if (!listeners.size) subscribers.delete(userId);
+      }
+    });
+  });
+
+  const busy = new Set<string>();
+  const handleMessages = async (c: Context) => {
+    const user = resolveUser(c.req.header('cookie'));
+    const userId = user.id;
+    const body = await c.req.json().catch(() => null);
+    const parsed = messageInput.safeParse(body);
     if (!parsed.success) {
       return c.json(fail('INVALID_INPUT', parsed.error.issues[0]?.message ?? '消息内容不能为空'), 400);
     }
 
+    if (parsed.data.runtimeType === 'codex') {
+      if (userId === GUEST_USER_ID) return c.json(fail('UNAUTHENTICATED', '请先登录'), 401);
+      if (body.sessionId !== undefined && (typeof body.sessionId !== 'string' || !await store.getSession(body.sessionId, userId))) {
+        return c.json(fail('INVALID_INPUT', '无效会话'), 400);
+      }
+      const key = JSON.stringify([userId, body.sessionId ?? null]);
+      if (busy.has(key)) return c.json(fail('CODEX_THREAD_BUSY', '该对话正在处理中，请稍后重试', true), 409);
+      busy.add(key);
+      try {
+        const session = await ensureDefaultSession(userId, body.sessionId);
+        const task = await runCodexTurn(store, user, session.id, parsed.data,
+          (event, params) => publishCodexEvent(userId, event, params));
+        return c.json(ok(task));
+      } catch (error) {
+        if (error instanceof CodexThreadBusy) return c.json(fail('CODEX_THREAD_BUSY', error.message, true), 409);
+        return c.json(fail('CODEX_ERROR', error instanceof Error ? error.message : 'Codex 运行失败'), 502);
+      } finally {
+        busy.delete(key);
+      }
+    }
     const session = await ensureDefaultSession(userId, body.sessionId);
     const now = new Date().toISOString();
 
@@ -511,19 +586,45 @@ export function createServerApp(options: ServerAppOptions) {
       userId,
     });
 
+    const [prefBefore, resume, settings, history] = await Promise.all([
+      store.getLatestPreference(userId), store.getLatestResume(userId),
+      store.getCruiseSettings(userId), store.listTasksByUser(userId, 100),
+    ]);
+    const profile = buildSearchProfile({ preference: prefBefore, resume });
+    const role = classifyRole(profile.roles[0] ?? '') || profile.roles[0] || '未指定';
+    const owner = createHash('sha256').update(userId).digest('hex');
+    const clock = new Date(options.nowProvider?.() ?? Date.now());
+    const hour = clock.getHours();
+    const quiet = settings.quietModeEnabled && (settings.quietStart > settings.quietEnd
+      ? hour >= settings.quietStart || hour < settings.quietEnd
+      : hour >= settings.quietStart && hour < settings.quietEnd);
+    const today = clock.setHours(0, 0, 0, 0);
+    const plan = store.getCruiseState(owner, role).find(s => s.company === '@plan' && s.checkedAt >= today);
+    const budget = Math.min(10, Math.max(1, Math.floor(Number(options.env?.CRUISE_MAX_COMPANIES ??
+      process.env.CRUISE_MAX_COMPANIES ?? 10) || 10)));
+    const used = plan?.used ?? 0;
+    const active = history.filter(t => ['SEARCH_JOB', 'RECOMMEND_JOB'].includes(t.type) &&
+      (t.status === 'RUNNING' || t.status === 'QUEUED'));
+    const cruiseSummary = [
+      `自动巡航${settings.enabled ? '开' : '关'}，定时搜索${settings.scheduledSearch ? '开' : '关'}，当前${quiet ? '静默' : '非静默'}`,
+      `${role}方向今日上限${budget}家，今日已用${used}家，预算还剩${Math.max(0, budget - used)}家`,
+      plan ? `计划剩余${plan.plan?.length ?? 0}家` : '今日尚无计划',
+      '计划和预算按企业计数。上限不是计划数。计划剩余0家只说明当前没有待查企业，不能据此推断岗位数量、搜索成败或预算用完。重新登录沿用当天计划。还有预算时系统发现新的对口招聘证据可自动补查，无需用户点名，否则次日再规划。',
+      '最近任务中正在执行或排队的搜索和推荐：' + (active.slice(0, 5).map(t =>
+        [t.payload.cruise ? '自动巡航' : '普通任务', t.type, t.status, t.payload.company].filter(Boolean).join(' ')).join('、') || '无'),
+    ].join('。');
     const task = await store.createTask(
       {
         sessionId: session.id,
         type: 'MAIN',
         reason: 'USER_MESSAGE',
-        payload: { text: parsed.data.text },
+        payload: { text: parsed.data.text, cruiseSummary },
         dedupeKey: `main-msg:${userMessage.id}`,
       },
       userId,
     );
 
     let assistantReply = '';
-    const prefBefore = await store.getLatestPreference(userId);
     const currentUser = resolveUser(c.req.header('cookie'));
     const userModel = resolveModelForUser(userId, currentUser.username);
 
@@ -535,22 +636,14 @@ export function createServerApp(options: ServerAppOptions) {
       try {
         const runResult = await agent.run(task.id);
         logger.log('MODEL', `MainAgent 完成 (${Date.now() - modelStart}ms)`, `status=${runResult.status}`);
-        const checkpoint = runResult.checkpoint;
-        const lastAssistant = [...(checkpoint?.messages ?? [])]
-          .reverse()
-          .find((m) => m.role === 'assistant' && typeof m.content === 'string' && m.content.trim().length > 0);
-
-        if (lastAssistant?.content) {
+        const lastAssistant = runResult.checkpoint?.messages.at(-1);
+        if (runResult.status === 'SUCCEEDED' && lastAssistant?.role === 'assistant' &&
+            !lastAssistant.tool_calls?.length && lastAssistant.content?.trim()) {
           assistantReply = lastAssistant.content;
         } else {
-          const prefAfter = await store.getLatestPreference(userId);
-          if (prefAfter && prefAfter.version !== prefBefore?.version) {
-            assistantReply = `已更新求职偏好：${prefAfter.promptText}`;
-          } else if (runResult.status === 'FAILED') {
-            assistantReply = `执行遇到问题：${runResult.task.error ?? '请检查模型配置或稍后重试'}`;
-          } else {
-            assistantReply = '已处理完成。';
-          }
+          assistantReply = runResult.task.error
+            ? `这次没能生成完整回答，原因是 ${runResult.task.error}。`
+            : '这次没有生成完整回答，请稍后重试。';
         }
       } catch (err) {
         assistantReply = `模型调用失败：${err instanceof Error ? err.message : String(err)}`;
@@ -559,6 +652,10 @@ export function createServerApp(options: ServerAppOptions) {
       assistantReply = '尚未配置 AI 模型，请点击左下角账号卡「··· → AI 配置」填写模型名称、Base URL 与 API Key。';
     }
 
+    const prefAfter = await store.getLatestPreference(userId);
+    if (prefAfter && prefAfter.version !== prefBefore?.version) {
+      assistantReply = assistantReply.replace(/^已(?:为你|为您)?更新(?:了)?(?:求职)?偏好(?=[：:，。])/, '已更新求职偏好');
+    }
     const replyNow = new Date().toISOString();
     const assistantMessage = {
       id: randomUUID(),
@@ -581,7 +678,6 @@ export function createServerApp(options: ServerAppOptions) {
       userId,
     });
 
-    const prefAfter = await store.getLatestPreference(userId);
     if (prefAfter && prefAfter.version !== prefBefore?.version) {
       await store.appendEvent({
         type: 'preference.updated',
@@ -596,7 +692,9 @@ export function createServerApp(options: ServerAppOptions) {
 
     const finalTask = (await store.getTask(task.id)) ?? task;
     return c.json(ok(finalTask));
-  });
+  };
+  app.post('/api/v1/sessions/messages', handleMessages);
+  app.post('/api/messages', handleMessages);
 
   app.post('/api/v1/jobs/import', async (c) => {
     const user = resolveUser(c.req.header('cookie'));
@@ -653,6 +751,7 @@ export function createServerApp(options: ServerAppOptions) {
       user.id,
       job => scoreJobMatch(job, { profile }),
     );
+    for (const job of page.items) job.matchEvidence = evaluateMatch(job, profile).evidence;
     return c.json(ok(page));
   });
 
@@ -665,7 +764,9 @@ export function createServerApp(options: ServerAppOptions) {
     if (!job) {
       return c.json(fail('NOT_FOUND', '未找到对应岗位'), 404);
     }
-    return c.json(ok(job));
+    const match = evaluateMatch(job, buildSearchProfile({ preference: await store.getLatestPreference(user.id),
+      resume: await store.getLatestResume(user.id) }));
+    return c.json(ok({ ...job, matchScore: match.score, matchEvidence: match.evidence }));
   });
 
   app.get('/api/v1/cruise/settings', async (c) => {
@@ -688,7 +789,7 @@ export function createServerApp(options: ServerAppOptions) {
     return c.json(ok(updated));
   });
 
-  const runUserCruise = async (userId: string, model: ModelPortContract, company?: CompanyDirectory) => {
+  const runUserCruise = async (userId: string, model: ModelPortContract, maxCompanies: number, nowMs: number) => {
     const scoped = store.forUser(userId);
     const primary = scoped.listResumeLibrary()[0];
     // 旧规则的输出可通过固定摘要识别，仅在首次巡航时重新分析一次。
@@ -732,13 +833,42 @@ export function createServerApp(options: ServerAppOptions) {
         }
       }
     }
-    // 最多保留两家公司轮换，优先处理待评估岗位。
-    const searches = pending.filter(t => t.type === 'SEARCH_JOB');
-    if (company && searches.length < 2 && !pending.some(t => t.type === 'RECOMMEND_JOB') &&
-        !searches.some(t => t.payload.company === company.name)) {
-      await new DefaultTaskGenerator(scoped).generateDefaultSearchTask(company, userId);
-    } else if (!pending.length) {
-      return { pushedCount: 0, skippedCompanies: [], deferredQuietMode: false };
+    // 优先完成已有采集与补评，不为每次定时触发重新请求模型。
+    if (!pending.length) {
+      const profile = buildSearchProfile({ preference: await scoped.getLatestPreference(), resume: await scoped.getLatestResume() });
+      const role = classifyRole(profile.roles[0] ?? '') || profile.roles[0] || '未指定';
+      const owner = createHash('sha256').update(userId).digest('hex');
+      const states = store.getCruiseState(owner, role);
+      const today = new Date(nowMs).setHours(0,0,0,0);
+      const budget = Math.min(10, Math.floor(maxCompanies));
+      const saved = states.find(s => s.company === '@plan' && s.checkedAt >= today);
+      const invalidated = saved && history.some(t => t.type === 'SEARCH_JOB' && t.payload.cruise &&
+        t.status === 'CANCELLED' && Date.parse(t.updatedAt) > saved.checkedAt && Date.parse(t.createdAt) >= saved.checkedAt);
+      const prior = invalidated ? undefined : saved;
+      const used = saved?.used ?? 0;
+      const companies = await store.listCompanies(10000);
+      const checked = new Set(history.filter(t => t.type === 'SEARCH_JOB' && t.payload.cruise &&
+        t.status !== 'CANCELLED' && Date.parse(t.updatedAt) >= today &&
+        (t.payload.profile as typeof profile | undefined)?.roles?.[0] === profile.roles[0]).map(t => t.payload.company));
+      if (used >= budget) return { pushedCount: 0, skippedCompanies: [], deferredQuietMode: false };
+      const facts = store.listCompanyRoles();
+      let plan = prior?.plan;
+      if (prior && plan?.length === 0) {
+        // 计划耗尽后仅补入新核实的同职能企业，沿用预算和冷却，不再发起模型探索。
+        const fresh = new Set(facts.filter(r => r.observedAt > prior.checkedAt && r.role === role &&
+          !(profile.experience >= 3 && (r.kind === '实习' || r.kind === '校招'))).map(r => r.company));
+        plan = companies.filter(c => fresh.has(c.name) && c.status === 'VERIFIED' && !checked.has(c.name) &&
+          !states.some(s => s.company === c.name && s.dueAt > nowMs)).slice(0, budget - used).map(c => c.name);
+        if (!plan.length) return { pushedCount: 0, skippedCompanies: [], deferredQuietMode: false };
+      }
+      plan ??= (await planCruise(profile, companies.filter(c => !checked.has(c.name)),
+        facts, states, model, nowMs, budget - used)).map(c => c.name);
+      if (!store.hasActiveSession(userId)) throw new Error('SESSION_ENDED');
+      const company = companies.find(c => c.name === plan[0] && c.status === 'VERIFIED' && !checked.has(c.name));
+      if (company) await new DefaultTaskGenerator(scoped).generateDefaultSearchTask(company, userId);
+      store.saveCruiseState(owner, { role, company: '@plan', firstAt: prior?.firstAt ?? nowMs, checkedAt: nowMs,
+        dueAt: today + 86400000, plan: plan.slice(1), used: used + Number(!!company) });
+      if (!company) return { pushedCount: 0, skippedCompanies: [], deferredQuietMode: false };
     }
     const scheduler = new BackgroundScheduler({ store: scoped, model });
     const current = await scheduler.step();
@@ -794,33 +924,7 @@ export function createServerApp(options: ServerAppOptions) {
       if (options.enableLiveSearch && !options.cruiseCrawler) {
         const model = resolveModelForUser(user.id, user.username);
         if (!model) return c.json(ok({ pushedCount: 0, skippedCompanies: ['请配置模型'], deferredQuietMode: false }));
-        // 公司表只共享招聘入口，查岗间隔由当前用户的巡航记录决定。
-        const since = nowMs - (options.cruiseCooldownMs ?? 86400000);
-        const profile = buildSearchProfile({ preference: await store.getLatestPreference(user.id),
-          resume: await store.getLatestResume(user.id) });
-        const checked = new Set<string>();
-        for (const task of await store.listTasksByUser(user.id, 2000)) {
-          if (task.type !== 'SEARCH_JOB' || !task.payload.cruise || task.status === 'CANCELLED' ||
-            Date.parse(task.updatedAt) < since) continue;
-          const previous = task.payload.profile as typeof profile | undefined;
-          if (profile.keywords.length && (!previous || previous.preferenceVersion !== profile.preferenceVersion ||
-            previous.resumeVersion !== profile.resumeVersion)) continue;
-          if (typeof task.payload.company === 'string') checked.add(task.payload.company);
-        }
-        const pref = profile.preference.toLowerCase();
-        const internship = /实习|intern/i.test(pref || profile.roles[0] || '');
-        const relevant = new Set<string>();
-        if (profile.keywords.length) {
-          const previousJobs = await store.recallJobs({ status: 'OPEN', limit: 100, offset: 0 }, user.id);
-          for (const job of previousJobs) if (scoreJobMatch(job, { profile }) >= 60) relevant.add(job.company);
-        }
-        const companies = (await store.listCompanies(1000)).filter(item => item.status === 'VERIFIED' && !checked.has(item.name));
-        const company = companies.sort((a, b) =>
-          Number(pref.includes(b.name.toLowerCase())) - Number(pref.includes(a.name.toLowerCase())) ||
-          Number(relevant.has(b.name)) - Number(relevant.has(a.name)) ||
-          Number(!!b.internshipUrl && internship) - Number(!!a.internshipUrl && internship) ||
-          (a.lastSearchedAt ?? '').localeCompare(b.lastSearchedAt ?? ''))[0];
-        return c.json(ok(await runUserCruise(user.id, model, company)));
+        return c.json(ok(await runUserCruise(user.id, model, maxCompanies, nowMs)));
       }
       const firstDueCompany = await store.getNextCompanyToSearch(cooldownMs, nowMs);
       if (!firstDueCompany && reason === 'SCHEDULED') {
@@ -1003,10 +1107,17 @@ export function createServerApp(options: ServerAppOptions) {
       return c.json(ok([]));
     }
     const recs = (await store.listRecommendations({}, user.id)).filter(rec => rec.status !== 'ACHIEVED');
+    if (!recs.length) return c.json(ok([]));
+    const [preference, resume] = await Promise.all([
+      store.getLatestPreference(user.id), store.getLatestResume(user.id),
+    ]);
+    const profile = buildSearchProfile({ preference, resume });
     const enriched = await Promise.all(
       recs.map(async (rec) => {
         const job = await store.getJobById(rec.jobId, user.id);
-        return { ...rec, job };
+        if (!job || !profile.keywords.length) return { ...rec, job };
+        const match = evaluateMatch(job, profile);
+        return { ...rec, job: { ...job, matchScore: match.score, matchEvidence: match.evidence } };
       }),
     );
     return c.json(ok(enriched));

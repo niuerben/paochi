@@ -3,14 +3,19 @@ import { ChevronDown, ChevronLeft, ChevronRight, Inbox } from 'lucide-react';
 import type {
   AgentDockSnap,
   AgentDockView,
+  AgentRuntimeType,
   AuthCredentialsInput,
   AuthUser,
   AutopilotConfig,
+  CodexCatalogState,
+  CodexRuntimeConfig,
+  Message,
   ModelConfiguration,
   ResumeLibraryItem,
   WebNavTab,
   WebSettings,
 } from '@paochi/contracts';
+import { codexCatalogStateSchema } from '@paochi/contracts';
 import { PaochiClient, SyncSubscriber } from '@paochi/sdk';
 import { AccountCard, type AccountMenuTarget } from '../cards/AccountCard.tsx';
 import { AuthModal } from '../cards/AuthModal.tsx';
@@ -22,6 +27,7 @@ import { SettingsModal, type ModalTab } from '../cards/SettingsModal.tsx';
 import { AgentFloatingDrawer } from './AgentFloatingDrawer.tsx';
 import { BatchQueueDock } from './BatchQueueDock.tsx';
 import {
+  DEFAULT_CODEX_MODELS,
   type AgentChatMessage,
   type AutonomousTaskItem,
   type CruiseLogEntry,
@@ -36,6 +42,32 @@ import {
   MISTY_SKY_TEXT_MUTED,
   MISTY_SKY_TEXT_SECONDARY,
 } from '../theme/misty-sky.ts';
+
+const RUNTIME_STORAGE_KEY = 'paochi.dual_runtime.v1';
+
+interface StoredDualRuntimeState {
+  activeRuntime?: AgentRuntimeType;
+  codexConfig?: CodexRuntimeConfig;
+}
+
+function loadStoredDualRuntime(): StoredDualRuntimeState {
+  try {
+    const raw = window.localStorage.getItem(RUNTIME_STORAGE_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw) as StoredDualRuntimeState;
+    return parsed && typeof parsed === 'object' ? parsed : {};
+  } catch {
+    return {};
+  }
+}
+
+function saveStoredDualRuntime(next: StoredDualRuntimeState) {
+  try {
+    window.localStorage.setItem(RUNTIME_STORAGE_KEY, JSON.stringify(next));
+  } catch {
+    // Ignore storage quota / private mode errors
+  }
+}
 
 const EMPTY_DUTY_SLOTS: DutySlot[] = Array.from({ length: 12 }, (_, idx) => {
   const start = String(idx * 2).padStart(2, '0');
@@ -215,6 +247,8 @@ export function WorkbenchShell() {
         .map((m) => ({
           id: m.id,
           role: m.role as 'user' | 'assistant',
+          runtimeType: m.runtimeType,
+          modelLabel: m.modelLabel,
           content: m.text,
           timestamp: m.createdAt,
         })),
@@ -245,7 +279,7 @@ export function WorkbenchShell() {
       });
       const recItems = recs
         .filter((r) => r.job)
-        .map((r) => mapServerJobToWeb(r.job!, Math.round(r.score), true));
+        .map((r) => mapServerJobToWeb(r.job!, Math.round(r.job!.matchScore ?? r.score), true));
       setRecommendedJobs(recItems);
       setLibraryRefreshTick((t) => t + 1);
     } catch {
@@ -292,7 +326,7 @@ export function WorkbenchShell() {
           } else if (ev.entityKind === 'resume') {
             setResumeText((ev.data as { content: string }).content);
           } else if (ev.entityKind === 'message') {
-            const msg = ev.data as { id: string; role: string; text: string; createdAt: string };
+            const msg = ev.data as Message;
             if (msg.role === 'user' || msg.role === 'assistant') {
               setMessages((prev) => {
                 if (prev.some((m) => m.id === msg.id)) return prev;
@@ -305,6 +339,8 @@ export function WorkbenchShell() {
                     next[localIdx] = {
                       ...next[localIdx],
                       id: msg.id,
+                      runtimeType: msg.runtimeType,
+                      modelLabel: msg.modelLabel,
                       timestamp: msg.createdAt,
                     };
                     return next;
@@ -315,6 +351,8 @@ export function WorkbenchShell() {
                   {
                     id: msg.id,
                     role: msg.role as 'user' | 'assistant',
+                    runtimeType: msg.runtimeType,
+                    modelLabel: msg.modelLabel,
                     content: msg.text,
                     timestamp: msg.createdAt,
                   },
@@ -407,19 +445,107 @@ export function WorkbenchShell() {
     };
   }, []);
 
-  const [settings, setSettings] = useState<WebSettings>({
-    activeSection: 'delivery',
-    open: false,
-    delivery: {
-      defaultResumeName: '全栈研发_通用简历.pdf',
-      batchIntervalMs: 2500,
-      confirmBeforeDirectApply: true,
-    },
-    ai: {
-      greetingTemplate: '',
-      selectionActions: ['匹配度', '拆解要求'],
-    },
+  const [settings, setSettings] = useState<WebSettings>(() => {
+    const stored = loadStoredDualRuntime();
+    return {
+      activeSection: 'delivery',
+      open: false,
+      delivery: {
+        defaultResumeName: '全栈研发_通用简历.pdf',
+        batchIntervalMs: 2500,
+        confirmBeforeDirectApply: true,
+      },
+      ai: {
+        activeRuntime: stored.activeRuntime ?? 'paochi',
+        codexConfig: stored.codexConfig ?? {
+          modelSlug: DEFAULT_CODEX_MODELS[0]?.slug ?? 'gpt-6.1-sol',
+          reasoningEffort: 'medium',
+        },
+        greetingTemplate: '',
+        selectionActions: ['匹配度', '拆解要求'],
+      },
+    };
   });
+
+  const [codexCatalog, setCodexCatalog] = useState<CodexCatalogState>({
+    connected: false,
+    models: DEFAULT_CODEX_MODELS,
+  });
+  const [refreshingCodex, setRefreshingCodex] = useState(false);
+
+  const handleRefreshCodexModels = async (refresh = true) => {
+    setRefreshingCodex(true);
+    try {
+      const resp = await fetch(`/api/runtimes/codex/models${refresh ? '?refresh=1' : ''}`);
+      if (resp.ok) {
+        const parsed = codexCatalogStateSchema.safeParse(await resp.json());
+        if (parsed.success && parsed.data.models.length > 0) {
+          setCodexCatalog(parsed.data);
+          return;
+        }
+      }
+      setCodexCatalog((prev) => ({
+        ...prev,
+        models: prev.models.length > 0 ? prev.models : DEFAULT_CODEX_MODELS,
+        syncedAt: new Date().toISOString(),
+      }));
+    } catch {
+      setCodexCatalog((prev) => ({
+        ...prev,
+        models: prev.models.length > 0 ? prev.models : DEFAULT_CODEX_MODELS,
+        syncedAt: new Date().toISOString(),
+      }));
+    } finally {
+      setRefreshingCodex(false);
+    }
+  };
+
+  useEffect(() => {
+    void handleRefreshCodexModels(false);
+  }, []);
+
+  useEffect(() => {
+    saveStoredDualRuntime({
+      activeRuntime: settings.ai.activeRuntime,
+      codexConfig: settings.ai.codexConfig,
+    });
+  }, [settings.ai.activeRuntime, settings.ai.codexConfig]);
+
+  const handleSelectRuntime = (runtime: AgentRuntimeType) => {
+    setSettings((prev) => ({
+      ...prev,
+      ai: {
+        ...prev.ai,
+        activeRuntime: runtime,
+      },
+    }));
+  };
+
+  const handleSelectCodexModel = (modelSlug: string) => {
+    const matched = codexCatalog.models.find((m) => m.slug === modelSlug);
+    setSettings((prev) => ({
+      ...prev,
+      ai: {
+        ...prev.ai,
+        activeRuntime: 'codex',
+        codexConfig: {
+          modelSlug,
+          reasoningEffort: matched?.defaultReasoningLevel ?? prev.ai.codexConfig?.reasoningEffort ?? 'medium',
+        },
+      },
+    }));
+  };
+
+  const handleApplyCodexConfig = (config: CodexRuntimeConfig) => {
+    setSettings((prev) => ({
+      ...prev,
+      ai: {
+        ...prev.ai,
+        activeRuntime: 'codex',
+        codexConfig: config,
+      },
+    }));
+  };
 
   const visibleTabJobs = activeTab === 'direct' ? recommendedJobs : libraryPageJobs;
 
@@ -593,12 +719,16 @@ export function WorkbenchShell() {
       setAuthModalOpen(true);
       return;
     }
+    const runtimeType = settings.ai.activeRuntime;
+    const config = runtimeType === 'codex' ? settings.ai.codexConfig : undefined;
     const optimisticId = `local-${Date.now()}`;
     setIsGenerating(true);
     setMessages((prev) => [
       ...prev,
       {
         id: optimisticId,
+        runtimeType,
+        modelLabel: config?.modelSlug,
         role: 'user',
         content: text,
         timestamp: new Date().toISOString(),
@@ -606,16 +736,28 @@ export function WorkbenchShell() {
     ]);
 
     try {
-      await sdkClient.sendMessage({ text });
+      await sdkClient.sendMessage({ text, runtimeType, modelSlug: config?.modelSlug, reasoningEffort: config?.reasoningEffort });
       const state = await sdkClient.getState();
       applyServerState(state);
-    } catch {
+    } catch (error) {
+      if (runtimeType === 'codex') {
+        const state = await sdkClient.getState().catch(() => null);
+        if (state) applyServerState(state);
+        if (!state) setMessages(prev => prev.filter(message => message.id !== optimisticId));
+        window.alert(error instanceof Error ? error.message : 'Codex 运行失败');
+        return false;
+      }
       const contextJob = activeJob ? [activeJob] : [];
       setMessages((prev) => [
         ...prev,
         {
           id: `${Date.now()}-a`,
           role: 'assistant',
+          runtimeType: settings.ai.activeRuntime,
+          modelLabel:
+            settings.ai.activeRuntime === 'codex'
+              ? settings.ai.codexConfig.modelSlug
+              : settings.ai.modelConfig?.model ?? 'gpt-4o-mini',
           content:
             contextJob.length > 0
               ? `已结合「${contextJob[0].company} · ${contextJob[0].title}」同步策略：已调整匹配权重，并优先突出 ${contextJob[0].tags.slice(0, 2).join(' / ')} 实战产出。`
@@ -1405,7 +1547,7 @@ export function WorkbenchShell() {
             <JobDetailPane
               job={activeJob}
               inQueue={activeJob ? queuedJobIds.includes(activeJob.id) : false}
-              bottomPaddingPx={dockSnap === 'collapsed' ? 96 : dockSnap === 'maximized' ? 96 : dockHeightPx + 48}
+              bottomPaddingPx={dockSnap === 'collapsed' ? 140 : dockSnap === 'maximized' ? 96 : dockHeightPx + 48}
               showEmptyResumeUpload={Boolean(authUser) && resumeLibrary.length === 0 && !resumeText.trim()}
               uploadingResume={uploadingResume}
               onUploadResumeFile={(file) => void handleUploadResumeFile(file, true)}
@@ -1444,6 +1586,16 @@ export function WorkbenchShell() {
             messages={messages}
             tasks={tasks}
             dutySlots={dutySlots}
+            activeRuntime={settings.ai.activeRuntime}
+            paochiModelName={settings.ai.modelConfig?.model ?? 'gpt-4o-mini'}
+            codexModelSlug={settings.ai.codexConfig.modelSlug}
+            codexModels={codexCatalog.models}
+            onSelectRuntime={handleSelectRuntime}
+            onSelectCodexModel={handleSelectCodexModel}
+            onOpenAiSettings={() => {
+              setSettingsTab('ai');
+              setSettings((prev) => ({ ...prev, activeSection: 'ai', open: true }));
+            }}
             onSnapChange={setDockSnap}
             onViewChange={setDockView}
             onHeightChange={setDockHeightPx}
@@ -1526,8 +1678,12 @@ export function WorkbenchShell() {
         preferenceText={preferenceText}
         resumeText={resumeText}
         modelConfigured={modelConfigured}
+        codexCatalog={codexCatalog}
+        refreshingCodex={refreshingCodex}
         onChange={setSettings}
         onSaveModel={handleSaveModel}
+        onApplyCodexConfig={handleApplyCodexConfig}
+        onRefreshCodexModels={() => handleRefreshCodexModels(true)}
         onSaveMemory={handleSaveMemory}
         onClose={() => setSettings((prev) => ({ ...prev, open: false }))}
       />

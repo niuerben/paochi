@@ -113,3 +113,19 @@ it('uses task names in the duty list and preserves JD paragraphs', () => {
   expect(detail).toContain('job.jdFull');
   expect(detail).toContain('renderHighlighted(line)');
 });
+
+it('implements 1+3 dual-agent settings cards and bottom composer dual pills with Codex + Magpie grouping', () => {
+  const settings = readFileSync(resolve(webSrcRoot, 'cards/SettingsModal.tsx'), 'utf8');
+  expect(settings).toContain('Agent 运行时选择');
+  expect(settings).toContain('Codex 模型');
+  expect(settings).toContain('Magpie 模型');
+  expect(settings).toContain('刷新模型列表');
+  expect(settings).toContain('应用 Codex 配置');
+
+  const drawer = readFileSync(resolve(webSrcRoot, 'shell/AgentFloatingDrawer.tsx'), 'utf8');
+  expect(drawer).toContain('选择 Agent');
+  expect(drawer).toContain('选择模型');
+  expect(drawer).toContain('筛选 Codex / Magpie 模型...');
+  expect(drawer).toContain('Codex 模型');
+  expect(drawer).toContain('Magpie 模型');
+});

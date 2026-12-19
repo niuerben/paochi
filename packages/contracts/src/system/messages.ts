@@ -8,6 +8,9 @@ import { base, id } from '../foundations/common.js';
  */
 export const messageSchema = base.extend({
   sessionId: id,
+  runtimeType: z.enum(['paochi', 'codex']).optional(),
+  modelLabel: z.string().optional(),
+  codexThreadId: z.string().optional(),
   role: z.enum(['user', 'assistant', 'tool']),
   text: z.string().max(50000),
   taskId: id.optional(),

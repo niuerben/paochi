@@ -86,6 +86,9 @@ export const resumeCompareOutput = z.object({
 });
 export type ResumeCompareOutput = z.infer<typeof resumeCompareOutput>;
 export const messageInput = z.object({
+  runtimeType: z.enum(['paochi', 'codex']).optional(),
+  modelSlug: z.string().trim().min(1).optional(),
+  reasoningEffort: z.enum(['low', 'medium', 'high']).optional(),
   text: z.string().trim().min(1).max(10000),
   subject: subject.optional(),
 });

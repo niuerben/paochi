@@ -425,4 +425,24 @@ describe('SqliteRuntimeStore', () => {
       role: 'tool', tool_call_id: 'replay', content: '{"found":1}',
     });
   });
+
+  it('按用户取最新 200 条正序消息，按会话和同步游标读取未同步记录', async () => {
+    const session = randomUUID();
+    const thread = randomUUID();
+    for (let i = 1; i <= 202; i++) {
+      await store.appendMessage({ ...meta(), sessionId: session, role: 'user', text: String(i) }, 'alice');
+    }
+    await store.appendMessage({ ...meta(), sessionId: randomUUID(), role: 'user', text: 'other' }, 'bob');
+    const list = await store.listAllMessages(200, 'alice');
+    expect(list.map(m => m.text)).toEqual(Array.from({ length: 200 }, (_, i) => String(i + 3)));
+    store.saveCodexThread('alice', session, thread, 'cwd', 'first', 'medium');
+    store.markCodexSynced('alice', session, thread, 200);
+    store.markCodexSynced('alice', session, thread, 199);
+    store.saveCodexThread('alice', session, thread, 'cwd', 'second', 'high');
+    expect(store.getCodexThread('alice', session)?.lastSyncedSeq).toBe(200);
+    expect(store.codexHistory('alice', session, 200).map(m => m.seq)).toEqual([201, 202]);
+    expect(store.codexHistory('bob', session, 0)).toEqual([]);
+    store.saveCodexThread('alice', session, randomUUID(), 'cwd', 'first', 'medium');
+    expect(store.getCodexThread('alice', session)?.lastSyncedSeq).toBe(0);
+  });
 });
