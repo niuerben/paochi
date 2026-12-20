@@ -23,6 +23,7 @@ import {
   type ModelConfiguration,
   type ModelPort as ModelPortContract,
   type Session,
+  fetchInterviewInput, updateInterviewMasteryInput, importInterviewInput,
 } from '@paochi/contracts';
 import { planCruise, classifyRole } from '../../../../packages/agent/src/cruise.js';
 import { buildSearchProfile, scoreJobMatch, evaluateMatch } from '../../../../packages/agent/src/recommendation.js';
@@ -32,6 +33,7 @@ import { ModelPort } from '../../../../packages/infrastructure/src/model.js';
 import { analyzeResumeContent, compareTwoResumes, extractPdfText } from '../../../../packages/infrastructure/src/resume-analyzer.js';
 import { BackgroundScheduler, DefaultTaskGenerator } from '../scheduler.js';
 import { createServerLogger, type ServerLogger } from '../logger.js';
+import { fetchAndBuildInterviewCampaign, buildInterviewCampaignFromPosts } from '../../../../packages/agent/src/interview.js';
 import type { AgentRequest } from '../agent-process.js';
 
 export interface ServerAppOptions {
@@ -727,6 +729,11 @@ export function createServerApp(options: ServerAppOptions) {
     return c.json(ok(job));
   });
 
+  app.get('/api/v1/interviews', c => { const user=resolveUser(c.req.header('cookie')); if(user.id===GUEST_USER_ID)return c.json(fail('UNAUTHENTICATED','请先登录'),401); return c.json(ok(store.listInterviewBank(user.id))); });
+  app.post('/api/v1/interviews/fetch', async c => { const user=resolveUser(c.req.header('cookie')); if(user.id===GUEST_USER_ID)return c.json(fail('UNAUTHENTICATED','请先登录'),401); const parsed=fetchInterviewInput.safeParse(await c.req.json().catch(()=>null)); if(!parsed.success)return c.json(fail('INVALID_INPUT',parsed.error.issues[0]?.message??'参数无效'),400); try{return c.json(ok(await fetchAndBuildInterviewCampaign(store,user.id,parsed.data)));}catch(e){return c.json(fail('INTERVIEW_FETCH_FAILED',e instanceof Error?e.message:String(e),true),502);} });
+  app.patch('/api/v1/interviews/questions/:id/mastery', async c => { const user=resolveUser(c.req.header('cookie')); if(user.id===GUEST_USER_ID)return c.json(fail('UNAUTHENTICATED','请先登录'),401); const p=updateInterviewMasteryInput.safeParse(await c.req.json().catch(()=>null)); if(!p.success)return c.json(fail('INVALID_INPUT','掌握度无效'),400); const q=store.updateInterviewQuestionMastery(user.id,c.req.param('id'),p.data.mastery); return q?c.json(ok(q)):c.json(fail('NOT_FOUND','题目不存在'),404); });
+  app.post('/api/v1/interviews/import', async c => { const user=resolveUser(c.req.header('cookie')); if(user.id===GUEST_USER_ID)return c.json(fail('UNAUTHENTICATED','请先登录'),401); const p=importInterviewInput.safeParse(await c.req.json().catch(()=>null)); if(!p.success)return c.json(fail('INVALID_INPUT','面经内容无效'),400); const post={id:randomUUID(),source:'manual',sourceUrl:p.data.url??`manual://${randomUUID()}`,title:p.data.title??'手动导入',content:p.data.rawText,contentHash:createHash('sha256').update(p.data.rawText).digest('hex'),fetchedAt:new Date().toISOString()}; const campaign=buildInterviewCampaignFromPosts([post],p.data.company,p.data.jobTitle); return c.json(ok(store.upsertInterviewCampaign(user.id,campaign,[post]))); });
+
   app.get('/api/v1/jobs', async (c) => {
     const user = resolveUser(c.req.header('cookie'));
     if (user.id === GUEST_USER_ID) {
@@ -1379,3 +1386,4 @@ export function createServerApp(options: ServerAppOptions) {
 
   return app;
 }
+

@@ -2,6 +2,14 @@ import { z } from 'zod';
 import { date, id, subject } from '../foundations/common.js';
 import { offerSchema, recommendationSchema } from '../career/index.js';
 import { schemas } from '../foundations/registry.js';
+import { interviewCampaignSchema, interviewMasterySchema, interviewQuestionSchema } from './web.js';
+import { modelConfigurationInput as sharedModelConfigurationInput } from './model-config.js';
+export const interviewSourceSchema = z.enum(['nowcoder', 'juejin', 'github', 'zcmima', 'manual']);
+export const fetchInterviewInput = z.object({ company: z.string().trim().min(1), jobTitle: z.string().trim().min(1), sources: z.array(interviewSourceSchema).optional(), forceRefresh: z.boolean().optional(), runtimeType: z.enum(['paochi', 'codex']).optional(), modelSlug: z.string().trim().min(1).optional(), reasoningEffort: z.enum(['low', 'medium', 'high']).optional() });
+export const updateInterviewMasteryInput = z.object({ mastery: interviewMasterySchema });
+export const importInterviewInput = z.object({ company: z.string().trim().min(1), jobTitle: z.string().trim().min(1), url: z.string().url().optional(), title: z.string().optional(), rawText: z.string().trim().min(1) });
+export const interviewBankOutput = z.object({ campaigns: z.array(interviewCampaignSchema), questions: z.array(interviewQuestionSchema) });
+export const fetchInterviewOutput = z.object({ campaign: interviewCampaignSchema, postsImported: z.number().int().nonnegative(), sourceStats: z.record(z.string(), z.object({ fetched: z.number().int().nonnegative(), accepted: z.number().int().nonnegative().optional(), error: z.string().optional() })) });
 export const updatePreferenceInput = z.object({ promptText: z.string().trim().min(1).max(10000) });
 export const updateResumeInput = z.object({ content: z.string().trim().min(1).max(30000) });
 export const importJobInput = z.object({
@@ -127,7 +135,9 @@ export const stateSchema = z.object({
   modelError: z.string().optional(),
 });
 export type State = z.infer<typeof stateSchema>;
-export const modelConfigurationInput = z.object({
+export const modelConfigurationInput = sharedModelConfigurationInput;
+/* legacy export remains above */
+/*
   key: z.string().trim().min(1).max(4096),
   model: z.string().trim().min(1).max(200),
   baseUrl: z
@@ -137,6 +147,7 @@ export const modelConfigurationInput = z.object({
     .refine((value) => ['http:', 'https:'].includes(new URL(value).protocol)),
   protocol: z.enum(['Response', 'Chat-Completetions', 'Anthropic Messeages']).optional(),
 });
+*/
 export type ModelConfiguration = z.infer<typeof modelConfigurationInput>;
 
 // Connection requests deliberately retain their existing non-command shapes.
@@ -325,6 +336,10 @@ export const apiOutputs = {
   ),
   'POST notifications/deliveries/:id': schemas.delivery,
   'GET jobs': jobsPageSchema,
+  'GET interviews': interviewBankOutput,
+  'POST interviews/fetch': fetchInterviewOutput,
+  'PATCH interviews/questions/:id/mastery': interviewQuestionSchema,
+  'POST interviews/import': interviewCampaignSchema,
   'GET jobs/:id': schemas.job,
   'GET recommendations': z.array(recommendationItemSchema),
   'POST recommendations/dislike': dislikeOutput,

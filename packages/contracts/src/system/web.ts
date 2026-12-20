@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { id } from '../foundations/common.js';
-import { modelConfigurationInput } from './api.js';
+import { modelConfigurationInput } from './model-config.js';
 
 export const mistySkyThemeTokensSchema = z.object({
   canvasBg: z.literal('#F5F8FA'),
@@ -34,8 +34,69 @@ export const MISTY_SKY_THEME_TOKENS: MistySkyThemeTokens = {
   agentDefaultWidthPx: 380,
 };
 
-export const webNavTabSchema = z.enum(['direct', 'library']);
+export const webNavTabSchema = z.enum(['direct', 'library', 'interview']);
 export type WebNavTab = z.infer<typeof webNavTabSchema>;
+
+export const interviewRoundSchema = z.enum(['written', 'round1', 'round2', 'hr']);
+export type InterviewRound = z.infer<typeof interviewRoundSchema>;
+
+export const interviewMasterySchema = z.enum(['unprepared', 'fuzzy', 'mastered']);
+export type InterviewMastery = z.infer<typeof interviewMasterySchema>;
+
+export const interviewQuestionSchema = z.object({
+  id: z.string().min(1),
+  company: z.string().trim().min(1),
+  jobTitle: z.string().trim().optional(),
+  round: interviewRoundSchema,
+  category: z.string().trim().min(1),
+  question: z.string().trim().min(1),
+  answerOutline: z.string().trim().min(1),
+  frequency: z.number().int().min(1).default(1),
+  sources: z.array(z.string().trim().min(1)).default([]),
+  mastery: interviewMasterySchema.default('unprepared'),
+  updatedAt: z.string().optional(),
+  companyId: z.string().optional(),
+  jobTags: z.array(z.string()).default([]),
+  primaryJobTag: z.string().optional(),
+  sourcePostId: z.string().optional(),
+  evidenceSpan: z.string().optional(),
+  provenance: z.enum(['first_hand', 'curated']).optional(),
+  relevanceStatus: z.enum(['accepted', 'quarantine', 'rejected']).default('accepted'),
+});
+export type InterviewQuestion = z.infer<typeof interviewQuestionSchema>;
+
+export const interviewHeatmapRowSchema = z.object({
+  topic: z.string().trim().min(1),
+  counts: z.object({
+    written: z.number().int().min(0).default(0),
+    round1: z.number().int().min(0).default(0),
+    round2: z.number().int().min(0).default(0),
+    hr: z.number().int().min(0).default(0),
+  }),
+});
+export type InterviewHeatmapRow = z.infer<typeof interviewHeatmapRowSchema>;
+
+export const interviewCampaignSchema = z.object({
+  company: z.string().trim().min(1),
+  jobTitle: z.string().trim().min(1),
+  writtenTestSummary: z.string().trim().optional(),
+  writtenTestPassHint: z.string().trim().optional(),
+  roundHints: z
+    .object({
+      written: z.string().default(''),
+      round1: z.string().default(''),
+      round2: z.string().default(''),
+      hr: z.string().default(''),
+    })
+    .default({ written: '', round1: '', round2: '', hr: '' }),
+  heatmap: z.array(interviewHeatmapRowSchema).default([]),
+  questions: z.array(interviewQuestionSchema).default([]),
+  syncedAt: z.string().optional(),
+  companyId: z.string().optional(),
+  jobTags: z.array(z.string()).default([]),
+  primaryJobTag: z.string().optional(),
+});
+export type InterviewCampaign = z.infer<typeof interviewCampaignSchema>;
 
 export const agentDrawerModeSchema = z.enum(['chat', 'single_analysis', 'multi_compare']);
 export type AgentDrawerMode = z.infer<typeof agentDrawerModeSchema>;

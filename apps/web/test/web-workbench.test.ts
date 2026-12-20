@@ -129,3 +129,35 @@ it('implements 1+3 dual-agent settings cards and bottom composer dual pills with
   expect(drawer).toContain('Codex 模型');
   expect(drawer).toContain('Magpie 模型');
 });
+
+it('implements Plan 2 interview prep library with top 面试库 tab, 3-tab detail pane, flow-axis filter, heatmap, and 通关速练', () => {
+  const shell = readFileSync(resolve(webSrcRoot, 'shell/WorkbenchShell.tsx'), 'utf8');
+  expect(shell).toContain('面试库');
+  expect(shell).toContain('InterviewBankPanel');
+
+  const detail = readFileSync(resolve(webSrcRoot, 'cards/JobDetailPane.tsx'), 'utf8');
+  expect(detail).toContain('岗位详情');
+  expect(detail).toContain('面经');
+  expect(detail).toContain('通关速练');
+
+  const campaign = readFileSync(resolve(webSrcRoot, 'cards/InterviewCampaignPanel.tsx'), 'utf8');
+  expect(campaign).toContain('查看面经');
+  expect(campaign).toContain('展开热力分布');
+  expect(campaign).toContain('高频考点 × 轮次热力矩阵');
+  expect(campaign).toContain('面试流程轴');
+
+  const flashcard = readFileSync(resolve(webSrcRoot, 'cards/InterviewFlashcardPanel.tsx'), 'utf8');
+  expect(flashcard).toContain('翻面查看参考思路');
+  expect(flashcard).toContain('不会');
+  expect(flashcard).toContain('模糊');
+  expect(flashcard).toContain('已掌握');
+
+  const bank = readFileSync(resolve(webSrcRoot, 'cards/InterviewBankPanel.tsx'), 'utf8');
+  expect(bank).toContain('搜索题干...');
+  expect(bank).toContain('全部公司');
+  expect(bank).toContain('全部轮次');
+  expect(bank).toContain('掌握状态');
+    expect(campaign).toContain('已完成检索，但暂无可用真题');
+    expect(campaign).toContain('整理题库');
+    expect(shell).toContain('setInterviewDiagnostics');
+});

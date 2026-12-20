@@ -13,6 +13,7 @@ import {
   recommendationSchema, recommendationStatusSchema, type Recommendation, type RecommendationStatus, type RecommendationStorePort,
   type Checkpoint, type JobBatch, type JobBatchStorePort, type JobExport, type Run,
   type RuntimeStorePort, type RuntimeWriteOwner, type Task, type TaskType, type ToolExecution, type Job, type JobQuery, type JobStorePort,
+  type InterviewCampaign, type InterviewQuestion, interviewCampaignSchema, interviewQuestionSchema,
 } from '@paochi/contracts';
 
 export class SqliteStore implements RuntimeStorePort, JobBatchStorePort, JobStorePort, CompanyStorePort, RecommendationStorePort, PreferenceStorePort, ResumeStorePort, SnapshotStorePort {
@@ -217,6 +218,10 @@ export class SqliteStore implements RuntimeStorePort, JobBatchStorePort, JobStor
           created_at TEXT NOT NULL,
           FOREIGN KEY(user_id) REFERENCES users(id)
         );
+        CREATE TABLE IF NOT EXISTS interview_posts (id TEXT PRIMARY KEY NOT NULL, user_id TEXT NOT NULL, source TEXT NOT NULL, source_url TEXT NOT NULL, company TEXT NOT NULL, job_title TEXT NOT NULL, title TEXT NOT NULL, content TEXT NOT NULL, content_hash TEXT NOT NULL, fetched_at TEXT NOT NULL, UNIQUE(user_id, source_url));
+        CREATE TABLE IF NOT EXISTS interview_campaigns (user_id TEXT NOT NULL, company TEXT NOT NULL, job_title TEXT NOT NULL, written_test_summary TEXT, written_test_pass_hint TEXT, round_hints_json TEXT NOT NULL, heatmap_json TEXT NOT NULL, synced_at TEXT NOT NULL, PRIMARY KEY(user_id, company, job_title));
+        CREATE TABLE IF NOT EXISTS interview_questions (id TEXT PRIMARY KEY NOT NULL, user_id TEXT NOT NULL, company TEXT NOT NULL, job_title TEXT NOT NULL, round TEXT NOT NULL, category TEXT NOT NULL, question TEXT NOT NULL, question_key TEXT NOT NULL, answer_outline TEXT NOT NULL, frequency INTEGER NOT NULL, sources_json TEXT NOT NULL, mastery TEXT NOT NULL DEFAULT 'unprepared', updated_at TEXT NOT NULL, UNIQUE(user_id, company, job_title, question_key));
+        CREATE TABLE IF NOT EXISTS company_job_tags (company_id TEXT NOT NULL, job_tag TEXT NOT NULL, display_name TEXT NOT NULL, aliases_json TEXT NOT NULL DEFAULT '[]', related_tags_json TEXT NOT NULL DEFAULT '[]', excluded_tags_json TEXT NOT NULL DEFAULT '[]', evidence_count INTEGER NOT NULL DEFAULT 0, last_evidence_at TEXT, created_at TEXT NOT NULL, updated_at TEXT NOT NULL, PRIMARY KEY(company_id, job_tag));
       `);
       if (!this.db.prepare("SELECT 1 FROM pragma_table_info('codex_threads') WHERE name='last_synced_seq'").get()) {
         this.db.exec('ALTER TABLE codex_threads ADD COLUMN last_synced_seq INTEGER NOT NULL DEFAULT 0');
@@ -237,6 +242,13 @@ export class SqliteStore implements RuntimeStorePort, JobBatchStorePort, JobStor
         try {
           this.db.exec(`ALTER TABLE ${table} ADD COLUMN user_id TEXT NOT NULL DEFAULT 'default';`);
         } catch {}
+      }
+      for (const [table, columns] of Object.entries({
+        interview_posts: ['company_id TEXT', 'raw_job_title TEXT', "job_tags_json TEXT NOT NULL DEFAULT '[]'", 'primary_job_tag TEXT', "company_match_status TEXT NOT NULL DEFAULT 'unresolved'", "job_match_status TEXT NOT NULL DEFAULT 'unresolved'", "relevance_status TEXT NOT NULL DEFAULT 'quarantine'", "evidence_json TEXT NOT NULL DEFAULT '{}'", 'classified_at TEXT'],
+        interview_questions: ['company_id TEXT', "job_tags_json TEXT NOT NULL DEFAULT '[]'", 'primary_job_tag TEXT', 'source_post_id TEXT', 'evidence_span TEXT', 'provenance TEXT', "relevance_status TEXT NOT NULL DEFAULT 'accepted'"],
+        interview_campaigns: ['company_id TEXT', "job_tags_json TEXT NOT NULL DEFAULT '[]'", 'primary_job_tag TEXT', "relevance_status TEXT NOT NULL DEFAULT 'accepted'"],
+      })) {
+        for (const column of columns) { try { this.db.exec(`ALTER TABLE ${table} ADD COLUMN ${column}`); } catch {} }
       }
       try {
         this.db.exec('DROP INDEX IF EXISTS jobs_company_platform_id;');
@@ -1105,11 +1117,79 @@ export class SqliteStore implements RuntimeStorePort, JobBatchStorePort, JobStor
         if (prop === 'recordDislikeSignals') return (items: Array<{ jobId: string; reason?: string }>, threshold?: number) => obj.recordDislikeSignals(items, userId, threshold);
         if (prop === 'getCruiseSettings') return () => obj.getCruiseSettings(userId);
         if (prop === 'saveCruiseSettings') return (patch: Record<string, unknown>) => obj.saveCruiseSettings(patch, userId);
+        if (prop === 'listInterviewBank') return () => obj.listInterviewBank(userId);
+        if (prop === 'getInterviewCampaign') return (company: string, jobTitle: string, jobTags?: string[]) => obj.getInterviewCampaign(userId, company, jobTitle, jobTags);
+        if (prop === 'upsertInterviewCampaign') return (campaign: InterviewCampaign, posts: any[]) => obj.upsertInterviewCampaign(userId, campaign, posts);
+        if (prop === 'updateInterviewQuestionMastery') return (id: string, mastery: InterviewQuestion['mastery']) => obj.updateInterviewQuestionMastery(userId, id, mastery);
         const val = Reflect.get(obj, prop, receiver);
         return typeof val === 'function' ? val.bind(obj) : val;
       },
     });
   }
+
+  resolveInterviewCompanyId(name: string): string {
+    const normalized = name.trim();
+    const row = this.db.prepare('SELECT id FROM companies WHERE name=? OR EXISTS (SELECT 1 FROM json_each(aliases_json) WHERE value=?) LIMIT 1').get(normalized, normalized) as { id?: string } | undefined;
+    if (row?.id) return row.id;
+    const id = `company_${createHash('sha256').update(normalized.toLowerCase()).digest('hex').slice(0, 24)}`;
+    const now = new Date().toISOString();
+    this.db.prepare('INSERT OR IGNORE INTO companies (id,name,aliases_json,status,created_at,updated_at) VALUES (?,?,?,\'CANDIDATE\',?,?)').run(id, normalized, '[]', now, now);
+    return id;
+  }
+
+  listInterviewBank(userId = 'default') {
+    const campaigns = (this.db.prepare("SELECT * FROM interview_campaigns WHERE user_id=? AND COALESCE(relevance_status,'accepted')='accepted' ORDER BY synced_at DESC").all(userId) as any[]).map(r => interviewCampaignSchema.parse({ company:r.company, jobTitle:r.job_title, companyId:r.company_id ?? undefined, jobTags:JSON.parse(r.job_tags_json || '[]'), primaryJobTag:r.primary_job_tag ?? undefined, writtenTestSummary:r.written_test_summary ?? undefined, writtenTestPassHint:r.written_test_pass_hint ?? undefined, roundHints:JSON.parse(r.round_hints_json), heatmap:JSON.parse(r.heatmap_json), questions:[] , syncedAt:r.synced_at }));
+    const questions = (this.db.prepare("SELECT * FROM interview_questions WHERE user_id=? AND COALESCE(relevance_status,'accepted')='accepted' ORDER BY updated_at DESC").all(userId) as any[]).map(r => interviewQuestionSchema.parse({ id:r.id, company:r.company, jobTitle:r.job_title, companyId:r.company_id ?? undefined, jobTags:JSON.parse(r.job_tags_json || '[]'), primaryJobTag:r.primary_job_tag ?? undefined, sourcePostId:r.source_post_id ?? undefined, evidenceSpan:r.evidence_span ?? undefined, provenance:r.provenance ?? undefined, relevanceStatus:r.relevance_status ?? 'accepted', round:r.round, category:r.category, question:r.question, answerOutline:r.answer_outline, frequency:r.frequency, sources:JSON.parse(r.sources_json), mastery:r.mastery, updatedAt:r.updated_at }));
+    for (const c of campaigns) c.questions = questions.filter(q => q.company === c.company && q.jobTitle === c.jobTitle);
+    return { campaigns, questions };
+  }
+  getInterviewCampaign(userId: string, company: string, jobTitle: string, jobTags?: string[]) {
+    const bank = this.listInterviewBank(userId);
+    const exact = bank.campaigns.find(c => c.company === company && c.jobTitle === jobTitle && c.questions.length > 0);
+    if (exact) return exact;
+    if (!jobTags?.length) return bank.campaigns.find(c => c.company === company && c.jobTitle === jobTitle);
+    const companyId = this.resolveInterviewCompanyId(company);
+    const tagSet = new Set(jobTags.map(t => t.toLowerCase()));
+    const byCompanyAndTag = bank.campaigns.find(c =>
+      c.questions.length > 0
+      && (c.companyId === companyId || c.company.toLowerCase() === company.trim().toLowerCase())
+      && (c.jobTags ?? []).some(t => tagSet.has(t.toLowerCase())),
+    );
+    if (byCompanyAndTag) return byCompanyAndTag;
+    const matchedQuestions = bank.questions.filter(q =>
+      (q.companyId === companyId || q.company.toLowerCase() === company.trim().toLowerCase())
+      && (q.jobTags ?? []).some(t => tagSet.has(t.toLowerCase())),
+    );
+    if (!matchedQuestions.length) return undefined;
+    const heat = new Map<string, { written: number; round1: number; round2: number; hr: number }>();
+    for (const q of matchedQuestions) {
+      const counts = heat.get(q.category) ?? { written: 0, round1: 0, round2: 0, hr: 0 };
+      counts[q.round] += Math.max(1, q.frequency);
+      heat.set(q.category, counts);
+    }
+    return interviewCampaignSchema.parse({
+      company,
+      jobTitle,
+      companyId,
+      jobTags,
+      primaryJobTag: jobTags[0],
+      writtenTestSummary: '已直接命中本地面试库同公司同方向缓存题库。',
+      writtenTestPassHint: '优先准备高频核心真题。',
+      roundHints: { written: '笔试编程与基础题', round1: '专业基础与项目追问', round2: '业务深挖与综合场景', hr: '动机、沟通与综合素养' },
+      heatmap: [...heat.entries()].map(([topic, counts]) => ({ topic, counts })),
+      questions: matchedQuestions,
+      syncedAt: matchedQuestions[0]?.updatedAt ?? new Date().toISOString(),
+    });
+  }
+  upsertInterviewCampaign(userId: string, campaign: InterviewCampaign, posts: any[]) {
+    const c = interviewCampaignSchema.parse(campaign); const now = c.syncedAt ?? new Date().toISOString();
+    const companyId = c.companyId ?? this.resolveInterviewCompanyId(c.company);
+    this.transaction(() => { const tagUpsert = this.db.prepare("INSERT INTO company_job_tags (company_id,job_tag,display_name,aliases_json,evidence_count,last_evidence_at,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?) ON CONFLICT(company_id,job_tag) DO UPDATE SET aliases_json=excluded.aliases_json,evidence_count=company_job_tags.evidence_count+excluded.evidence_count,last_evidence_at=excluded.last_evidence_at,updated_at=excluded.updated_at"); for (const tag of c.jobTags ?? []) { const existing = this.db.prepare("SELECT aliases_json FROM company_job_tags WHERE company_id=? AND job_tag=?").get(companyId, tag) as any; const aliases = Array.from(new Set([...(existing ? JSON.parse(existing.aliases_json || "[]") : []), c.jobTitle])); tagUpsert.run(companyId, tag, tag, JSON.stringify(aliases), posts.length, now, now, now); } const p = this.db.prepare("INSERT INTO interview_posts (id,user_id,source,source_url,company,job_title,title,content,content_hash,fetched_at,company_id,raw_job_title,job_tags_json,primary_job_tag,company_match_status,job_match_status,relevance_status,evidence_json,classified_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(user_id,source_url) DO UPDATE SET content=excluded.content,title=excluded.title,content_hash=excluded.content_hash,fetched_at=excluded.fetched_at,company_id=excluded.company_id,job_tags_json=excluded.job_tags_json,primary_job_tag=excluded.primary_job_tag,relevance_status=excluded.relevance_status,evidence_json=excluded.evidence_json,classified_at=excluded.classified_at"); for (const x of posts) p.run(x.id,userId,x.source,x.sourceUrl,c.company,c.jobTitle,x.title,x.content,x.contentHash,x.fetchedAt,companyId,c.jobTitle,JSON.stringify(c.jobTags ?? []),c.primaryJobTag ?? null, 'exact','exact','accepted','{}',now);
+      this.db.prepare("INSERT INTO interview_campaigns (user_id,company,job_title,written_test_summary,written_test_pass_hint,round_hints_json,heatmap_json,synced_at,company_id,job_tags_json,primary_job_tag,relevance_status) VALUES (?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(user_id,company,job_title) DO UPDATE SET written_test_summary=excluded.written_test_summary,written_test_pass_hint=excluded.written_test_pass_hint,round_hints_json=excluded.round_hints_json,heatmap_json=excluded.heatmap_json,synced_at=excluded.synced_at,company_id=excluded.company_id,job_tags_json=excluded.job_tags_json,primary_job_tag=excluded.primary_job_tag,relevance_status=excluded.relevance_status").run(userId,c.company,c.jobTitle,c.writtenTestSummary??null,c.writtenTestPassHint??null,JSON.stringify(c.roundHints),JSON.stringify(c.heatmap),now,companyId,JSON.stringify(c.jobTags ?? []),c.primaryJobTag ?? null,'accepted');
+      const q = this.db.prepare("INSERT INTO interview_questions (id,user_id,company,job_title,round,category,question,question_key,answer_outline,frequency,sources_json,mastery,updated_at,company_id,job_tags_json,primary_job_tag,source_post_id,evidence_span,provenance,relevance_status) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(user_id,company,job_title,question_key) DO UPDATE SET id=excluded.id,round=excluded.round,category=excluded.category,question=excluded.question,answer_outline=excluded.answer_outline,frequency=excluded.frequency,sources_json=excluded.sources_json,updated_at=excluded.updated_at,company_id=excluded.company_id,job_tags_json=excluded.job_tags_json,primary_job_tag=excluded.primary_job_tag,source_post_id=excluded.source_post_id,evidence_span=excluded.evidence_span,provenance=excluded.provenance,relevance_status=excluded.relevance_status"); for (const x of c.questions) q.run(x.id,userId,c.company,c.jobTitle,x.round,x.category,x.question,createHash('sha256').update(x.question.trim().toLowerCase()).digest('hex'),x.answerOutline,x.frequency,JSON.stringify(x.sources),x.mastery??'unprepared',now,companyId,JSON.stringify(x.jobTags ?? c.jobTags ?? []),x.primaryJobTag ?? c.primaryJobTag ?? null,x.sourcePostId ?? null,x.evidenceSpan ?? x.question,x.provenance ?? null,'accepted'); });
+    return this.getInterviewCampaign(userId,c.company,c.jobTitle)!;
+  }
+  updateInterviewQuestionMastery(userId: string, questionId: string, mastery: InterviewQuestion['mastery']) { this.db.prepare('UPDATE interview_questions SET mastery=?,updated_at=? WHERE id=? AND user_id=?').run(mastery,new Date().toISOString(),questionId,userId); return (this.db.prepare('SELECT * FROM interview_questions WHERE id=? AND user_id=?').get(questionId,userId) as any) ? this.listInterviewBank(userId).questions.find(q=>q.id===questionId) : undefined; }
 
   // RecommendationStorePort 实现
   async saveRecommendations(items: Recommendation[], userId = 'default'): Promise<void> {
@@ -1916,3 +1996,4 @@ export class SqliteStore implements RuntimeStorePort, JobBatchStorePort, JobStor
 }
 
 export { SqliteStore as SqliteRuntimeStore, SqliteStore as SqliteJobStore, SqliteStore as SqliteCompanyStore };
+

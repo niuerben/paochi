@@ -5,6 +5,7 @@ import {
   type AuthCredentialsInput,
   type messageInput,
   type ModelConfiguration,
+  fetchInterviewInput, importInterviewInput, updateInterviewMasteryInput, type InterviewMastery,
 } from '@paochi/contracts';
 import type { z } from 'zod';
 
@@ -42,7 +43,9 @@ export class PaochiClient {
     path: string,
     init?: RequestInit,
   ): Promise<z.infer<(typeof apiOutputs)[R]>> {
-    const method = routeKey.startsWith('POST ')
+    const method = routeKey.startsWith('PATCH ')
+      ? 'PATCH'
+      : routeKey.startsWith('POST ')
       ? 'POST'
       : routeKey.startsWith('DELETE ')
         ? 'DELETE'
@@ -225,4 +228,8 @@ export class PaochiClient {
       body: JSON.stringify({ resumeIds }),
     });
   }
+  getInterviewBank() { return this.request('GET interviews', 'interviews'); }
+  fetchInterviewCampaign(input: z.input<typeof fetchInterviewInput>) { return this.request('POST interviews/fetch','interviews/fetch',{body:JSON.stringify(input)}); }
+  updateInterviewMastery(questionId:string, mastery:InterviewMastery) { const body=updateInterviewMasteryInput.parse({mastery}); return this.request('PATCH interviews/questions/:id/mastery',`interviews/questions/${encodeURIComponent(questionId)}/mastery`,{body:JSON.stringify(body)}); }
+  importInterview(input:z.input<typeof importInterviewInput>) { return this.request('POST interviews/import','interviews/import',{body:JSON.stringify(input)}); }
 }

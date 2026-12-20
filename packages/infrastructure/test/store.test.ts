@@ -7,6 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   checkpointSchema, jobBatchSchema, jobExportSchema, taskSchema, toolExecutionSchema,
   type Checkpoint, type Task,
+  type InterviewCampaign,
 } from '@paochi/contracts';
 import { AgentRuntime } from '../../agent/src/runtime.js';
 import { SqliteRuntimeStore } from '../src/store.js';
@@ -444,5 +445,48 @@ describe('SqliteRuntimeStore', () => {
     expect(store.codexHistory('bob', session, 0)).toEqual([]);
     store.saveCodexThread('alice', session, randomUUID(), 'cwd', 'first', 'medium');
     expect(store.getCodexThread('alice', session)?.lastSyncedSeq).toBe(0);
+  });
+
+  const interviewFixture = (question: string, mastery: 'unprepared' | 'fuzzy' | 'mastered' = 'unprepared'): InterviewCampaign => ({
+    company: '字节跳动', jobTitle: '后端开发', writtenTestSummary: '笔试', writtenTestPassHint: '先做基础题',
+    roundHints: { written: '编程', round1: '基础', round2: '设计', hr: '沟通' },
+    heatmap: [{ topic: '基础八股', counts: { written: 0, round1: 1, round2: 0, hr: 0 } }],
+    questions: [{ id: createHash('sha1').update(question).digest('hex'), company: '字节跳动', jobTitle: '后端开发', round: 'round1', category: '基础八股', question, answerOutline: '说明原理和边界', frequency: 1, sources: ['https://example.test/post'], mastery }],
+  });
+  const interviewPost = (url = 'https://example.test/post') => ({ id: randomUUID(), source: 'manual', sourceUrl: url, title: '测试面经', content: '问题：请解释 JVM 垃圾回收器如何选择以及线上如何排查。', contentHash: createHash('sha256').update(url).digest('hex'), fetchedAt: new Date().toISOString() });
+
+  it('面经帖子 source_url 与原子题 question_key 幂等去重', () => {
+    const campaign = interviewFixture('请解释 JVM 垃圾回收器如何选择以及线上如何排查。');
+    store.upsertInterviewCampaign('user-a', campaign, [interviewPost(), interviewPost()]);
+    store.upsertInterviewCampaign('user-a', campaign, [interviewPost(), interviewPost()]);
+    expect(store.listInterviewBank('user-a').questions).toHaveLength(1);
+    expect(sql.prepare('SELECT COUNT(*) AS count FROM interview_posts WHERE user_id=?').get('user-a')).toMatchObject({ count: 1 });
+  });
+
+  it('重抓更新题目时保留用户已标记的 mastery', () => {
+    const campaign = interviewFixture('Redis 集群如何处理跨城市复制？');
+    const saved = store.upsertInterviewCampaign('user-a', campaign, [interviewPost('https://example.test/redis')]);
+    store.updateInterviewQuestionMastery('user-a', saved.questions[0].id, 'mastered');
+    store.upsertInterviewCampaign('user-a', { ...campaign, questions: [{ ...campaign.questions[0], answerOutline: '新版答案' }] }, [interviewPost('https://example.test/redis')]);
+    expect(store.listInterviewBank('user-a').questions[0].mastery).toBe('mastered');
+  });
+
+  it('面试库严格按 user_id 隔离', () => {
+    store.upsertInterviewCampaign('user-a', interviewFixture('A 用户的真实问题'), [interviewPost('https://example.test/a')]);
+    store.upsertInterviewCampaign('user-b', { ...interviewFixture('B 用户的真实问题'), company: '腾讯' }, [interviewPost('https://example.test/b')]);
+    expect(store.listInterviewBank('user-a').campaigns.map(item => item.company)).toEqual(['字节跳动']);
+    expect(store.listInterviewBank('user-b').campaigns.map(item => item.company)).toEqual(['腾讯']);
+  });
+
+  it('upsertInterviewCampaign 自动写入 company_job_tags 并去重别名', () => {
+    const campaign = interviewFixture('跨境财务如何处理汇率风险？');
+    campaign.companyId = 'company-test';
+    campaign.jobTags = ['cross_border_finance'];
+    campaign.primaryJobTag = 'cross_border_finance';
+    store.upsertInterviewCampaign('user-a', campaign, [interviewPost('https://example.test/cross-border')]);
+    store.upsertInterviewCampaign('user-a', campaign, [interviewPost('https://example.test/cross-border')]);
+    const row = sql.prepare('SELECT * FROM company_job_tags WHERE company_id=? AND job_tag=?').get('company-test', 'cross_border_finance') as any;
+    expect(JSON.parse(row.aliases_json)).toEqual(['后端开发']);
+    expect(row.evidence_count).toBe(2);
   });
 });

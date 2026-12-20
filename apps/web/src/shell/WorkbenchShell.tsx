@@ -9,6 +9,9 @@ import type {
   AutopilotConfig,
   CodexCatalogState,
   CodexRuntimeConfig,
+  InterviewCampaign,
+  InterviewMastery,
+  InterviewQuestion,
   Message,
   ModelConfiguration,
   ResumeLibraryItem,
@@ -20,8 +23,10 @@ import { PaochiClient, SyncSubscriber } from '@paochi/sdk';
 import { AccountCard, type AccountMenuTarget } from '../cards/AccountCard.tsx';
 import { AuthModal } from '../cards/AuthModal.tsx';
 import { DirectApplyFeed } from '../cards/DirectApplyFeed.tsx';
+import { InterviewBankPanel } from '../cards/InterviewBankPanel.tsx';
 import { JobLibraryPanel, type JobStatusFilter } from '../cards/JobLibraryPanel.tsx';
 import { JobDetailPane } from '../cards/JobDetailPane.tsx';
+import type { InterviewFetchDiagnostics } from '../cards/InterviewCampaignPanel.tsx';
 import { ResumeLibraryModal } from '../cards/ResumeLibraryModal.tsx';
 import { SettingsModal, type ModalTab } from '../cards/SettingsModal.tsx';
 import { AgentFloatingDrawer } from './AgentFloatingDrawer.tsx';
@@ -44,6 +49,63 @@ import {
 } from '../theme/misty-sky.ts';
 
 const RUNTIME_STORAGE_KEY = 'paochi.dual_runtime.v1';
+const INTERVIEW_STORAGE_KEY = 'paochi.interview_campaigns.v1';
+
+function interviewKeyFor(company: string, jobTitle: string) {
+  return `${company.trim()}::${jobTitle.trim()}`;
+}
+
+function inferFrontendJobTags(jobTitle: string): string[] {
+  const v = jobTitle.toLowerCase();
+  const tags: string[] = [];
+  if (/总账|财务|会计|跨境/.test(v)) tags.push(/跨境/.test(v) ? 'cross_border_finance' : 'finance');
+  if (/agent|智能体/.test(v)) tags.push('agent');
+  if (/ai应用|人工智能应用/.test(v)) tags.push('ai_application');
+  if (/大模型|llm|infra/.test(v)) tags.push('llm_infra');
+  if (/后端|服务端|backend/.test(v)) tags.push('backend');
+  if (/前端|frontend/.test(v)) tags.push('frontend');
+  return tags;
+}
+
+function resolveInterviewCampaign(
+  campaigns: Record<string, InterviewCampaign>,
+  company: string,
+  jobTitle: string,
+): InterviewCampaign | null {
+  const exact = campaigns[interviewKeyFor(company, jobTitle)];
+  if (exact && exact.questions.length > 0) return exact;
+  const companyNorm = company.trim().toLowerCase();
+  const targetTags = new Set(inferFrontendJobTags(jobTitle));
+  if (targetTags.size > 0) {
+    const byTag = Object.values(campaigns).find(
+      (c) =>
+        c.questions.length > 0
+        && c.company.trim().toLowerCase() === companyNorm
+        && (c.jobTags ?? []).some((t) => targetTags.has(t.toLowerCase())),
+    );
+    if (byTag) return byTag;
+  }
+  return exact ?? null;
+}
+
+function loadStoredInterviewCampaigns(): Record<string, InterviewCampaign> {
+  try {
+    const raw = window.localStorage.getItem(INTERVIEW_STORAGE_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw) as Record<string, InterviewCampaign>;
+    return parsed && typeof parsed === 'object' ? parsed : {};
+  } catch {
+    return {};
+  }
+}
+
+function saveStoredInterviewCampaigns(next: Record<string, InterviewCampaign>) {
+  try {
+    window.localStorage.setItem(INTERVIEW_STORAGE_KEY, JSON.stringify(next));
+  } catch {
+    // Ignore storage quota / private mode errors
+  }
+}
 
 interface StoredDualRuntimeState {
   activeRuntime?: AgentRuntimeType;
@@ -116,6 +178,42 @@ export function WorkbenchShell() {
   const [libraryClosedCount, setLibraryClosedCount] = useState(0);
   const [libraryRefreshTick, setLibraryRefreshTick] = useState(0);
   const [recommendedJobs, setRecommendedJobs] = useState<WebJobItem[]>([]);
+  const [interviewCampaigns, setInterviewCampaigns] = useState<Record<string, InterviewCampaign>>(() =>
+    loadStoredInterviewCampaigns(),
+  );
+  const [fetchingInterviewKey, setFetchingInterviewKey] = useState<string | null>(null);
+  const [interviewDiagnostics, setInterviewDiagnostics] = useState<Record<string, InterviewFetchDiagnostics>>({});
+
+  useEffect(() => {
+    saveStoredInterviewCampaigns(interviewCampaigns);
+  }, [interviewCampaigns]);
+
+  const allInterviewQuestions = useMemo<InterviewQuestion[]>(() => {
+    const seen = new Set<string>();
+    const list: InterviewQuestion[] = [];
+    for (const campaign of Object.values(interviewCampaigns)) {
+      for (const q of campaign.questions) {
+        if (seen.has(q.id)) continue;
+        seen.add(q.id);
+        list.push(q);
+      }
+    }
+    return list;
+  }, [interviewCampaigns]);
+
+  const handleUpdateInterviewMastery = (questionId: string, next: InterviewMastery) => {
+    setInterviewCampaigns((prev) => {
+      const updated: Record<string, InterviewCampaign> = {};
+      for (const [key, campaign] of Object.entries(prev)) {
+        updated[key] = {
+          ...campaign,
+          questions: campaign.questions.map((q) => (q.id === questionId ? { ...q, mastery: next } : q)),
+        };
+      }
+      return updated;
+    });
+    if (authUser) void sdkClient.updateInterviewMastery(questionId, next).catch(() => {});
+  };
 
   // Single-thread bottom Agent dock (send-to-expand, drag resize, pull-to-top, default view = chat)
   const [dockSnap, setDockSnap] = useState<AgentDockSnap>('collapsed');
@@ -925,6 +1023,29 @@ export function WorkbenchShell() {
     }
   };
 
+  const handleFetchInterview = async (job: WebJobItem) => {
+    const key = interviewKeyFor(job.company, job.title);
+    if (!authUser) {
+      setAuthModalOpen(true);
+      return;
+    }
+    setFetchingInterviewKey(key);
+    try {
+      const result = await sdkClient.fetchInterviewCampaign({ company: job.company, jobTitle: job.title, runtimeType: settings.ai.activeRuntime, modelSlug: settings.ai.codexConfig.modelSlug, reasoningEffort: settings.ai.codexConfig.reasoningEffort });
+      setInterviewCampaigns(prev => ({ ...prev, [key]: result.campaign }));
+      setInterviewDiagnostics(prev => ({ ...prev, [key]: { fetchedOnce: true, sourceStats: result.sourceStats } }));
+    } catch (error) {
+      setInterviewDiagnostics(prev => ({ ...prev, [key]: { fetchedOnce: true, sourceStats: {}, error: error instanceof Error ? error.message : String(error) } }));
+    } finally {
+      setFetchingInterviewKey((prev) => (prev === key ? null : prev));
+    }
+  };
+
+  useEffect(() => {
+    if (!authUser) { setInterviewCampaigns({}); return; }
+    void sdkClient.getInterviewBank().then(bank => { const next:Record<string,InterviewCampaign>={}; for (const c of bank.campaigns) next[interviewKeyFor(c.company,c.jobTitle)]=c; setInterviewCampaigns(next); }).catch(() => {});
+  }, [sdkClient, authUser?.id]);
+
   const runningTask = tasks.find((t) => t.status === 'running');
   const dutySlots: DutySlot[] = useMemo(() => {
     if (tasks.length === 0) return EMPTY_DUTY_SLOTS;
@@ -980,6 +1101,7 @@ export function WorkbenchShell() {
             [
               { key: 'direct', label: '精选直投' },
               { key: 'library', label: '岗位库' },
+              { key: 'interview', label: '面试库' },
             ] as const
           ).map((tab) => {
             const active = activeTab === tab.key;
@@ -989,7 +1111,7 @@ export function WorkbenchShell() {
                 type="button"
                 onClick={() => {
                   setActiveTab(tab.key);
-                  if (leftCollapsed) setLeftCollapsed(false);
+                  if (tab.key !== 'interview' && leftCollapsed) setLeftCollapsed(false);
                 }}
                 style={{
                   padding: '5px 14px',
@@ -1000,10 +1122,27 @@ export function WorkbenchShell() {
                   backgroundColor: active ? '#FFFFFF' : 'transparent',
                   color: active ? mistySkyTokens.accentColor : MISTY_SKY_TEXT_SECONDARY,
                   boxShadow: active ? '0 1px 3px rgba(51, 65, 85, 0.08)' : 'none',
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: '6px',
                   cursor: 'pointer',
                 }}
               >
-                {tab.label}
+                <span>{tab.label}</span>
+                {tab.key === 'interview' && (
+                  <span
+                    style={{
+                      fontSize: '11px',
+                      fontWeight: 600,
+                      padding: '0 6px',
+                      borderRadius: '9999px',
+                      backgroundColor: active ? mistySkyTokens.pillBg : 'rgba(255, 255, 255, 0.72)',
+                      color: active ? mistySkyTokens.accentColor : MISTY_SKY_TEXT_SECONDARY,
+                    }}
+                  >
+                    {allInterviewQuestions.length}
+                  </span>
+                )}
               </button>
             );
           })}
@@ -1362,6 +1501,7 @@ export function WorkbenchShell() {
       </header>
 
       <div style={{ flex: 1, display: 'flex', minHeight: 0, position: 'relative' }}>
+        {activeTab !== 'interview' && (
         <aside
           style={{
             width: leftCollapsed ? '0px' : `${mistySkyTokens.leftPaneWidthPx}px`,
@@ -1425,8 +1565,9 @@ export function WorkbenchShell() {
             </>
           )}
         </aside>
+        )}
 
-        {leftCollapsed && (
+        {activeTab !== 'interview' && leftCollapsed && (
           <AccountCard
             user={authUser}
             collapsed={true}
@@ -1436,6 +1577,7 @@ export function WorkbenchShell() {
           />
         )}
 
+        {activeTab !== 'interview' && (
         <button
           type="button"
           aria-label="折叠侧栏"
@@ -1464,6 +1606,7 @@ export function WorkbenchShell() {
         >
           {leftCollapsed ? <ChevronRight size={13} /> : <ChevronLeft size={13} />}
         </button>
+        )}
 
         <main
           onDragOver={(e) => {
@@ -1544,36 +1687,55 @@ export function WorkbenchShell() {
           )}
 
           <div style={{ flex: 1, minHeight: 0, position: 'relative' }}>
-            <JobDetailPane
-              job={activeJob}
-              inQueue={activeJob ? queuedJobIds.includes(activeJob.id) : false}
-              bottomPaddingPx={dockSnap === 'collapsed' ? 140 : dockSnap === 'maximized' ? 96 : dockHeightPx + 48}
-              showEmptyResumeUpload={Boolean(authUser) && resumeLibrary.length === 0 && !resumeText.trim()}
-              uploadingResume={uploadingResume}
-              onUploadResumeFile={(file) => void handleUploadResumeFile(file, true)}
-              onAddToQueue={(id) =>
-                setQueuedJobIds((prev) =>
-                  prev.includes(id) ? prev.filter((item) => item !== id) : [...prev, id],
-                )
-              }
-              onDirectApply={handleDirectApply}
-            />
+            {activeTab === 'interview' ? (
+              <InterviewBankPanel
+                questions={allInterviewQuestions}
+                bottomPaddingPx={dockSnap === 'collapsed' ? 140 : dockSnap === 'maximized' ? 96 : dockHeightPx + 48}
+                onUpdateMastery={handleUpdateInterviewMastery}
+              />
+            ) : (
+              <>
+                <JobDetailPane
+                  job={activeJob}
+                  inQueue={activeJob ? queuedJobIds.includes(activeJob.id) : false}
+                  bottomPaddingPx={dockSnap === 'collapsed' ? 140 : dockSnap === 'maximized' ? 96 : dockHeightPx + 48}
+                  showEmptyResumeUpload={Boolean(authUser) && resumeLibrary.length === 0 && !resumeText.trim()}
+                  uploadingResume={uploadingResume}
+                  interviewCampaign={
+                    activeJob ? resolveInterviewCampaign(interviewCampaigns, activeJob.company, activeJob.title) : null
+                  }
+                  fetchingInterview={
+                    activeJob ? fetchingInterviewKey === interviewKeyFor(activeJob.company, activeJob.title) : false
+                  }
+                  interviewDiagnostics={activeJob ? interviewDiagnostics[interviewKeyFor(activeJob.company, activeJob.title)] : undefined}
+                  onFetchInterview={(job) => void handleFetchInterview(job)}
+                  onUpdateInterviewMastery={handleUpdateInterviewMastery}
+                  onUploadResumeFile={(file) => void handleUploadResumeFile(file, true)}
+                  onAddToQueue={(id) =>
+                    setQueuedJobIds((prev) =>
+                      prev.includes(id) ? prev.filter((item) => item !== id) : [...prev, id],
+                    )
+                  }
+                  onDirectApply={handleDirectApply}
+                />
 
-            <BatchQueueDock
-              selectedCount={selectedJobIds.length}
-              defaultResumeName={settings.delivery.defaultResumeName}
-              placement={dockSnap === 'collapsed' ? 'bottom' : 'top'}
-              onBatchApply={() => runBatchApply(selectedJobIds)}
-              onAgentScreen={() => analyzeJobsInAgent(selectedJobIds)}
-              onDislike={handleBatchDislike}
-              onArchive={() => {
-                setJobs((prev) =>
-                  prev.map((j) => (selectedJobIds.includes(j.id) ? { ...j, archived: true } : j)),
-                );
-                setSelectedJobIds([]);
-              }}
-              onClear={() => setSelectedJobIds([])}
-            />
+                <BatchQueueDock
+                  selectedCount={selectedJobIds.length}
+                  defaultResumeName={settings.delivery.defaultResumeName}
+                  placement={dockSnap === 'collapsed' ? 'bottom' : 'top'}
+                  onBatchApply={() => runBatchApply(selectedJobIds)}
+                  onAgentScreen={() => analyzeJobsInAgent(selectedJobIds)}
+                  onDislike={handleBatchDislike}
+                  onArchive={() => {
+                    setJobs((prev) =>
+                      prev.map((j) => (selectedJobIds.includes(j.id) ? { ...j, archived: true } : j)),
+                    );
+                    setSelectedJobIds([]);
+                  }}
+                  onClear={() => setSelectedJobIds([])}
+                />
+              </>
+            )}
           </div>
 
           <AgentFloatingDrawer

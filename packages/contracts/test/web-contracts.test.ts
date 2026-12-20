@@ -12,13 +12,26 @@ import {
   codexReasoningEffortSchema,
   dragPayloadSchema,
   dropTargetSchema,
+  interviewCampaignSchema,
+  interviewMasterySchema,
+  interviewRoundSchema,
   mistySkyThemeTokensSchema,
   webNavTabSchema,
   webSettingsSchema,
   webWorkbenchStateSchema,
 } from '@paochi/contracts';
+import { interviewSourceSchema, fetchInterviewOutput } from '../src/system/api.js';
 
 describe('Web workbench contracts', () => {
+  it('accepts zcmima and optional curated provenance without breaking old shape', () => {
+    expect(interviewSourceSchema.parse('zcmima')).toBe('zcmima');
+    const output = fetchInterviewOutput.parse({
+      campaign: { company: '影石', jobTitle: '总账实习生', questions: [] },
+      postsImported: 1,
+      sourceStats: { zcmima: { fetched: 4, accepted: 2 } },
+    });
+    expect(output.sourceStats.zcmima.accepted).toBe(2);
+  });
   it('validates Misty Sky theme tokens', () => {
     const parsed = mistySkyThemeTokensSchema.parse(MISTY_SKY_THEME_TOKENS);
     expect(parsed.canvasBg).toBe('#F5F8FA');
@@ -134,6 +147,42 @@ describe('Web workbench contracts', () => {
     });
     expect(catalog.models).toHaveLength(2);
     expect(catalog.models[1]?.source).toBe('magpie');
+  });
+
+  it('validates interview prep campaign, round filter, heatmap, and mastery states', () => {
+    expect(webNavTabSchema.parse('interview')).toBe('interview');
+    expect(interviewRoundSchema.options).toEqual(['written', 'round1', 'round2', 'hr']);
+    expect(interviewMasterySchema.options).toEqual(['unprepared', 'fuzzy', 'mastered']);
+
+    const campaign = interviewCampaignSchema.parse({
+      company: '字节跳动',
+      jobTitle: 'Agent 研发实习生',
+      writtenTestSummary: '牛客网 ACM 模式（90 分钟）',
+      roundHints: {
+        written: 'ACM 编程 · 边界复杂度',
+        round1: '手撕 Medium · RAG/基础',
+        round2: 'Agent 状态机 · 架构深挖',
+        hr: '稳定性 · 实习时长',
+      },
+      heatmap: [
+        { topic: 'Agent 架构与状态机容错', counts: { written: 2, round1: 5, round2: 9, hr: 1 } },
+      ],
+      questions: [
+        {
+          id: 'q-1',
+          company: '字节跳动',
+          jobTitle: 'Agent 研发实习生',
+          round: 'round2',
+          category: '系统设计',
+          question: 'Multi-Agent 编排中如何设计状态机容错与 Tool Call 失败重试机制？',
+          answerOutline: '1. 状态图落盘 Checkpoint；2. 区分超时与 Schema 报错；3. 写工具幂等键。',
+          frequency: 6,
+          sources: ['牛客', '掘金'],
+        },
+      ],
+    });
+    expect(campaign.questions[0]?.mastery).toBe('unprepared');
+    expect(campaign.heatmap[0]?.counts.round2).toBe(9);
   });
 });
 
