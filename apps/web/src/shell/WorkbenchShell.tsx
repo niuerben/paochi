@@ -411,14 +411,49 @@ export function WorkbenchShell() {
     };
     void hydrate();
 
+    let refreshing = false;
+    let pendingState = false;
+    let pendingRecs = false;
+    let pendingLibrary = false;
+
+    const flushSyncRefresh = async () => {
+      if (!active || refreshing) return;
+      refreshing = true;
+      try {
+        while (active && (pendingState || pendingRecs || pendingLibrary)) {
+          const doState = pendingState;
+          const doRecs = pendingRecs;
+          const doLibrary = pendingLibrary;
+          pendingState = false;
+          pendingRecs = false;
+          pendingLibrary = false;
+          if (doLibrary) setLibraryRefreshTick((n) => n + 1);
+          const jobs: Array<Promise<unknown>> = [];
+          if (doState) {
+            jobs.push(sdkClient.getState().then(state => { if (active) applyServerState(state); }).catch(() => {}));
+          }
+          if (doRecs) {
+            jobs.push(loadRecommendationsAndCruise().catch(() => {}));
+          }
+          if (jobs.length > 0) await Promise.all(jobs);
+        }
+      } finally {
+        refreshing = false;
+      }
+    };
+
     const subscriber = new SyncSubscriber(sdkClient, {
       intervalMs: 2500,
       onEvents: (events) => {
+        if (!active) return;
+        let needState = false;
+        let needRecs = false;
+        let needLibrary = false;
         for (const ev of events) {
           if (ev.entityKind === 'task' || ev.entityKind === 'job' || ev.entityKind === 'recommendation') {
-            setLibraryRefreshTick((n) => n + 1);
-            void sdkClient.getState().then(state => { if (active) applyServerState(state); }).catch(() => {});
-            if (ev.entityKind !== 'job') void loadRecommendationsAndCruise();
+            needLibrary = true;
+            needState = true;
+            if (ev.entityKind !== 'job') needRecs = true;
           } else if (ev.entityKind === 'preference') {
             setPreferenceText((ev.data as { promptText: string }).promptText);
           } else if (ev.entityKind === 'resume') {
@@ -458,6 +493,12 @@ export function WorkbenchShell() {
               });
             }
           }
+        }
+        if (needState || needRecs || needLibrary) {
+          pendingState = pendingState || needState;
+          pendingRecs = pendingRecs || needRecs;
+          pendingLibrary = pendingLibrary || needLibrary;
+          void flushSyncRefresh();
         }
       },
     });
@@ -1409,39 +1450,12 @@ export function WorkbenchShell() {
                     checked={autopilot.enabled}
                     onChange={(e) => {
                       const nextEnabled = e.target.checked;
-                      setAutopilot((p) => ({ ...p, enabled: nextEnabled }));
-                      if (authUser) void sdkClient.updateCruiseSettings({ enabled: nextEnabled }).catch(() => {});
+                      setAutopilot((p) => ({ ...p, enabled: nextEnabled, scheduledSearch: nextEnabled }));
+                      if (authUser) void sdkClient.updateCruiseSettings({ enabled: nextEnabled, scheduledSearch: nextEnabled }).catch(() => {});
                     }}
                     style={{ accentColor: mistySkyTokens.accentColor }}
                   />
                 </label>
-                <div style={{ height: '1px', backgroundColor: mistySkyTokens.dividerColor }} />
-                {(
-                  [
-                    { key: 'scheduledSearch', label: '全网定时搜岗' },
-                    { key: 'autoFilterLowMatch', label: '自动过滤低匹配' },
-                    { key: 'prebuildResume', label: '提前备好定制简历' },
-                    { key: 'autoFollowUp', label: '投递后自动跟进' },
-                  ] as const
-                ).map((item) => (
-                  <label
-                    key={item.key}
-                    style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}
-                  >
-                    <span>{item.label}</span>
-                    <input
-                      type="checkbox"
-                      checked={autopilot[item.key]}
-                      disabled={!autopilot.enabled}
-                      onChange={(e) => {
-                        const checked = e.target.checked;
-                        setAutopilot((p) => ({ ...p, [item.key]: checked }));
-                        if (authUser) void sdkClient.updateCruiseSettings({ [item.key]: checked }).catch(() => {});
-                      }}
-                      style={{ accentColor: mistySkyTokens.accentColor }}
-                    />
-                  </label>
-                ))}
                 <div style={{ height: '1px', backgroundColor: mistySkyTokens.dividerColor }} />
                 <label style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
                   <span>启用夜间静默 (23:00–07:00)</span>

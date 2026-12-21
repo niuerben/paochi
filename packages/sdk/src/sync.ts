@@ -38,7 +38,9 @@ export class SyncSubscriber {
   }
 
   async pollOnce(): Promise<SyncEvent[]> {
+    const wasRunning = !this.stopped;
     const events = await this.client.listSyncEvents(this.cursor);
+    if (wasRunning && this.stopped) return [];
     if (events.length > 0) {
       const latestCursor = events[events.length - 1]?.cursor ?? this.cursor;
       if (latestCursor > this.cursor) {
