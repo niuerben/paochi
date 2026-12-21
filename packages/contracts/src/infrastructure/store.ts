@@ -6,6 +6,8 @@ import type {
   JobQuery,
   CompanyDirectory,
   CompanyDirectoryInput,
+  CompanyRoleEvidence,
+  CruiseState,
   Recommendation,
   RecommendationStatus,
 } from '../career/index.js';
@@ -16,6 +18,10 @@ export type RuntimeWriteOwner = { runId: string; generation: number };
 
 /** 科技公司权威招聘目录持久化与检索端口 */
 export interface CompanyStorePort {
+  recordCompanyRole?(item: CompanyRoleEvidence): void;
+  listCompanyRoles?(): CompanyRoleEvidence[];
+  getCruiseState?(owner: string, role: string): CruiseState[];
+  saveCruiseState?(owner: string, state: CruiseState): void;
   /** 根据企业名称或别名精准/别名召回企业招聘门户 */
   lookupCompany(nameOrAlias: string): Promise<CompanyDirectory | undefined>;
   /** 注册或幂等更新企业招聘门户 */
@@ -41,7 +47,7 @@ export interface RecommendationStorePort {
   /** 批量保存岗位推荐结果 */
   saveRecommendations(recommendations: Recommendation[]): Promise<void>;
   /** 查询推荐结果列表 */
-  listRecommendations(options?: { status?: RecommendationStatus; limit?: number }): Promise<Recommendation[]>;
+  listRecommendations(options?: { status?: RecommendationStatus; limit?: number; includeDismissed?: boolean }): Promise<Recommendation[]>;
   /** 更新推荐状态 (如标记为 ACHIEVED) */
   updateRecommendationStatus(id: string, status: RecommendationStatus): Promise<void>;
 }

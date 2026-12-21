@@ -11,6 +11,7 @@ export const recommendationStatusSchema = z.enum([
   'PENDING',
   'VIEWED',
   'ACHIEVED',
+  'DISMISSED',
 ]);
 export type RecommendationStatus = z.infer<typeof recommendationStatusSchema>;
 

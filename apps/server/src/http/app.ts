@@ -796,11 +796,11 @@ export function createServerApp(options: ServerAppOptions) {
     return c.json(ok(updated));
   });
 
-  const runUserCruise = async (userId: string, model: ModelPortContract, maxCompanies: number, nowMs: number) => {
+  const runUserCruise = async (userId: string, model: ModelPortContract | null, maxCompanies: number, nowMs: number) => {
     const scoped = store.forUser(userId);
     const primary = scoped.listResumeLibrary()[0];
     // 旧规则的输出可通过固定摘要识别，仅在首次巡航时重新分析一次。
-    if (primary && /工程定位偏向|已完成简历内容解析/.test(primary.summary)) {
+    if (model && primary && /工程定位偏向|已完成简历内容解析/.test(primary.summary)) {
       const analysis = await analyzeResumeContent(primary, model);
       if (!store.hasActiveSession(userId)) throw new Error('SESSION_ENDED');
       store.refreshResumeAnalysis(userId, primary.id, analysis);
@@ -815,7 +815,7 @@ export function createServerApp(options: ServerAppOptions) {
     if (!pending.some(t => t.type === 'RECOMMEND_JOB')) {
       const profile = buildSearchProfile({ preference: await scoped.getLatestPreference(), resume: await scoped.getLatestResume() });
       const known = await scoped.listRecommendations({ includeDismissed: true });
-      if (profile.keywords.length && known.filter(r => r.status === 'PENDING' || r.status === 'VIEWED').length < 3) {
+      if (known.filter(r => r.status === 'PENDING' || r.status === 'VIEWED').length < 3) {
         const seen = new Set(known.map(r => r.jobId));
         for (const task of history) {
           if (task.type !== 'RECOMMEND_JOB' || task.status !== 'SUCCEEDED' || !Array.isArray(task.payload.jobIds)) continue;
@@ -825,8 +825,8 @@ export function createServerApp(options: ServerAppOptions) {
           }
         }
         const page = await store.recallJobsPage({ status: 'OPEN', limit: 10 }, userId,
-          job => seen.has(job.id) || job.sourceId !== 'search' ? 0 : scoreJobMatch(job, { profile }));
-        const jobIds = page.items.filter(job => (job.matchScore ?? 0) >= 60).map(job => job.id);
+          job => seen.has(job.id) ? -1 : scoreJobMatch(job, { profile }));
+        const jobIds = page.items.filter(job => !seen.has(job.id)).map(job => job.id);
         if (jobIds.length) {
           const digest = createHash('sha256').update(JSON.stringify([userId, profile, jobIds])).digest('hex');
           const prior = history.find(t => t.dedupeKey.startsWith('resume_match_' + digest));
@@ -840,8 +840,12 @@ export function createServerApp(options: ServerAppOptions) {
         }
       }
     }
+    // 无可用模型时只补评现有岗位，不启动依赖模型的采集任务。
+    if (!model && !pending.some(t => t.type === 'RECOMMEND_JOB')) {
+      return { pushedCount: 0, skippedCompanies: ['请配置模型'], deferredQuietMode: false };
+    }
     // 优先完成已有采集与补评，不为每次定时触发重新请求模型。
-    if (!pending.length) {
+    if (model && !pending.length) {
       const profile = buildSearchProfile({ preference: await scoped.getLatestPreference(), resume: await scoped.getLatestResume() });
       const role = classifyRole(profile.roles[0] ?? '') || profile.roles[0] || '未指定';
       const owner = createHash('sha256').update(userId).digest('hex');
@@ -877,7 +881,9 @@ export function createServerApp(options: ServerAppOptions) {
         dueAt: today + 86400000, plan: plan.slice(1), used: used + Number(!!company) });
       if (!company) return { pushedCount: 0, skippedCompanies: [], deferredQuietMode: false };
     }
-    const scheduler = new BackgroundScheduler({ store: scoped, model });
+    const scheduler = new BackgroundScheduler({ store: scoped, model: model ?? {
+      callModel: async () => { throw new Error('MODEL_NOT_CONFIGURED'); },
+    }, recommendationOnly: !model });
     const current = await scheduler.step();
     if (!current) return { pushedCount: 0, skippedCompanies: [], deferredQuietMode: false };
     await store.appendEvent({ type: 'task.updated', entityKind: 'task', entityId: current.id,
@@ -930,7 +936,6 @@ export function createServerApp(options: ServerAppOptions) {
 
       if (options.enableLiveSearch && !options.cruiseCrawler) {
         const model = resolveModelForUser(user.id, user.username);
-        if (!model) return c.json(ok({ pushedCount: 0, skippedCompanies: ['请配置模型'], deferredQuietMode: false }));
         return c.json(ok(await runUserCruise(user.id, model, maxCompanies, nowMs)));
       }
       const firstDueCompany = await store.getNextCompanyToSearch(cooldownMs, nowMs);
@@ -1114,19 +1119,10 @@ export function createServerApp(options: ServerAppOptions) {
       return c.json(ok([]));
     }
     const recs = (await store.listRecommendations({}, user.id)).filter(rec => rec.status !== 'ACHIEVED');
-    if (!recs.length) return c.json(ok([]));
-    const [preference, resume] = await Promise.all([
-      store.getLatestPreference(user.id), store.getLatestResume(user.id),
-    ]);
-    const profile = buildSearchProfile({ preference, resume });
-    const enriched = await Promise.all(
-      recs.map(async (rec) => {
-        const job = await store.getJobById(rec.jobId, user.id);
-        if (!job || !profile.keywords.length) return { ...rec, job };
-        const match = evaluateMatch(job, profile);
-        return { ...rec, job: { ...job, matchScore: match.score, matchEvidence: match.evidence } };
-      }),
-    );
+    const enriched = await Promise.all(recs.map(async rec => {
+      const job = await store.getJobById(rec.jobId, user.id);
+      return { ...rec, job: job && { ...job, matchScore: rec.score } };
+    }));
     return c.json(ok(enriched));
   });
 

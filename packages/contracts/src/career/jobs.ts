@@ -4,6 +4,11 @@ import { applicationUrlSchema } from './sources.js';
 
 export const jobSchema = base.extend({
   matchScore: z.number().min(0).max(100).optional(),
+  matchEvidence: z.object({
+    role: z.number().min(0).max(40), skills: z.number().min(0).max(35),
+    eligibility: z.number().min(0).max(20), preference: z.number().min(0).max(5),
+    matched: z.array(z.string()), gaps: z.array(z.string()),
+  }).optional(),
   title: z.string().trim().min(1).max(200),
   company: z.string().trim().min(1).max(200),
   platformJobId: z.string().trim().min(1).optional(),
