@@ -15,35 +15,67 @@ async function fixture() {
   return { store, job, task };
 }
 describe('recommendation quality gate', () => {
-  it('uses model scores, requires ranking before pushing, and records the originating task', async () => {
+  it('persists the selected score and reason without a second model call or risk penalty', async () => {
     const { store, task, job } = await fixture();
-    const item = { jobId: job.id, score: 92, reason: 'React 技术栈匹配' };
-    const model = { callModel: vi.fn().mockResolvedValueOnce({ text: JSON.stringify({ items: [{ ...item, flags: [] }], total: 1 }) })
-      .mockResolvedValue({ tool_calls: [{ id: 'push', name: 'push_jobs', arguments: JSON.stringify({ recommendations: [item] }) }] }) };
+    const item = { id: job.id, score: 92, reason: 'React 技术栈匹配', risks: ['团队方向待核实'] };
+    const callModel = vi.fn().mockResolvedValue({ text: JSON.stringify({ target_jobs: [item] }) });
+    const result = await new RecommendAgent({ store, model: { callModel } }).run(task.id);
+    expect(result.status).toBe('SUCCEEDED');
+    expect(result.run.modelCalls).toBe(1);
+    expect(callModel).toHaveBeenCalledTimes(1);
+    expect(await store.listRecommendations()).toMatchObject([
+      { jobId: job.id, score: 92, reason: item.reason, taskId: task.id, status: 'PENDING' },
+    ]);
+  });
+
+  it('drops invented IDs and keeps the strongest selection per real ID', async () => {
+    const { store, task, job } = await fixture();
+    const item = { id: job.id, score: 65, reason: '初选', risks: [] };
+    const target_jobs = [item, { ...item, id: randomUUID(), score: 100 },
+      { ...item, score: 89.6, reason: 'React 开发经历匹配' }];
+    const model = { callModel: async () => ({ text: JSON.stringify({ target_jobs }) }) };
     const result = await new RecommendAgent({ store, model }).run(task.id);
     expect(result.status).toBe('SUCCEEDED');
-    expect(await store.listRecommendations()).toMatchObject([{ score: 92, taskId: task.id }]);
-    expect(result.run.modelCalls).toBe(2);
+    expect(await store.listRecommendations()).toMatchObject([
+      { jobId: job.id, score: 90, reason: 'React 开发经历匹配' },
+    ]);
   });
-  it('terminates after three invalid rankings across resumed runs without pushing', async () => {
-    const { store, task } = await fixture();
-    const model = { callModel: vi.fn().mockResolvedValue({ text: '{invalid' }) };
-    for (let i = 0; i < 3; i++) {
-      await new RecommendAgent({ store, model, runtimePolicy: { maxModelCalls: 1 } }).run(task.id);
-      if ((await store.getTask(task.id))?.status === 'FAILED') break;
-    }
-    expect((await store.getTask(task.id))?.status).toBe('FAILED');
-    expect(model.callModel).toHaveBeenCalledTimes(3);
-    expect(await store.listRecommendations()).toEqual([]);
-  });
-  it('rejects a push of jobs outside the latest successful ranking', async () => {
+
+  it('ignores a model tool call attempting to push without a validated selection', async () => {
     const { store, task, job } = await fixture();
-    const fakeId = randomUUID();
-    const model = { callModel: vi.fn().mockResolvedValueOnce({ text: JSON.stringify({ items: [{ jobId: job.id, score: 90, reason: 'React', flags: [] }], total: 1 }) })
-      .mockResolvedValue({ tool_calls: [{ id: 'bad-push', name: 'push_jobs', arguments: JSON.stringify({ recommendations: [{ jobId: fakeId, score: 100, reason: 'invented' }] }) }] }) };
-    await new RecommendAgent({ store, model }).run(task.id);
+    const callModel = vi.fn().mockResolvedValue({ tool_calls: [{
+      id: 'premature', name: 'push_jobs', arguments: JSON.stringify({
+        recommendations: [{ jobId: job.id, score: 100, reason: '绕过选择' }],
+      }),
+    }] });
+    const result = await new RecommendAgent({ store, model: { callModel } }).run(task.id);
+    expect(result.status).toBe('SUCCEEDED');
+    expect(callModel).toHaveBeenCalledTimes(1);
     expect(await store.listRecommendations()).toEqual([]);
   });
+
+  it.each(['empty', 'invalid JSON', 'invalid schema', 'offline'])('%s respects the fallback boundary', async mode => {
+    const { store, task, job } = await fixture();
+    const meta = { id: randomUUID(), version: 1, createdAt: job.createdAt, updatedAt: job.updatedAt };
+    await store.saveResume({ ...meta, isActive: true, content: '2027届本科在读，Python / RAG / MCP / LangGraph / Tool Call' });
+    await store.savePreference({ ...meta, id: randomUUID(), promptText: 'Agent 开发实习生' });
+    const match = jobSchema.parse({ ...job, id: randomUUID(), title: 'Agent 研发实习生',
+      text: 'Agent 研发实习生 Python / RAG / MCP / LangGraph / Tool Call', contentHash: randomUUID() });
+    await store.upsertJob(match);
+    const callModel = vi.fn(async () => {
+      if (mode === 'offline') throw new Error('offline');
+      if (mode === 'invalid JSON') return { text: '{invalid' };
+      if (mode === 'invalid schema') return { text: '{"target_jobs":"invalid"}' };
+      return { text: '{"target_jobs":[]}' };
+    });
+    const result = await new RecommendAgent({ store, model: { callModel } }).run(task.id);
+    expect(result.status).toBe('SUCCEEDED');
+    expect(callModel).toHaveBeenCalledTimes(1);
+    const saved = await store.listRecommendations();
+    if (mode === 'empty') expect(saved).toEqual([]);
+    else expect(saved).toMatchObject([{ jobId: match.id, reason: expect.stringMatching(/^规则兜底匹配/) }]);
+  });
+
   it('limits supplied tools to the agent whitelist', async () => {
     const { store } = await fixture();
     const task = await store.createTask({ sessionId: randomUUID(), type: 'MAIN', reason: 'test' });
@@ -53,36 +85,5 @@ describe('recommendation quality gate', () => {
       model: { callModel: async () => ({ tool_calls: [{ id: 'unauthorized', name: 'push_jobs', arguments: '{}' }] }) } });
     await agent.run(task.id).catch(() => undefined);
     expect(execute).not.toHaveBeenCalled();
-  });
-  it('allows a valid third attempt after two rejected rankings', async () => {
-    const { store, task, job } = await fixture();
-    const item = { jobId: job.id, score: 88, reason: 'React 岗位证据匹配' };
-    const model = { callModel: vi.fn().mockResolvedValueOnce({ text: 'invalid' }).mockResolvedValueOnce({ text: 'invalid' })
-      .mockResolvedValueOnce({ text: JSON.stringify({ items: [{ ...item, flags: [] }], total: 1 }) })
-      .mockResolvedValue({ tool_calls: [{ id: 'push-third', name: 'push_jobs', arguments: JSON.stringify({ recommendations: [item] }) }] }) };
-    expect((await new RecommendAgent({ store, model }).run(task.id)).status).toBe('SUCCEEDED');
-    expect(await store.listRecommendations()).toHaveLength(1);
-  });
-  it('does not push in the same model turn that requested a new ranking', async () => {
-    const { store, task, job } = await fixture();
-    const item = { jobId: job.id, score: 88, reason: 'React' };
-    const rank = { text: JSON.stringify({ items: [{ ...item, flags: [] }], total: 1 }) };
-    const model = { callModel: vi.fn().mockResolvedValueOnce(rank).mockResolvedValueOnce({ tool_calls: [
-      { id: 'rerank-again', name: 'rerank_jobs', arguments: JSON.stringify({ jobIds: [job.id] }) },
-      { id: 'premature-push', name: 'push_jobs', arguments: JSON.stringify({ recommendations: [item] }) },
-    ] }).mockResolvedValueOnce(rank) };
-    await new RecommendAgent({ store, model, runtimePolicy: { maxModelCalls: 3 } }).run(task.id);
-    expect(await store.listRecommendations()).toEqual([]);
-  });
-  it('stops before a fourth ranking when the model rejects three valid-shaped results', async () => {
-    const { store, task, job } = await fixture();
-    let calls = 0;
-    const model = { callModel: vi.fn(async () => ++calls % 2
-      ? { text: JSON.stringify({ items: [{ jobId: job.id, score: 80, reason: 'React', flags: [] }], total: 1 }) }
-      : { tool_calls: [{ id: `reject-${calls}`, name: 'rerank_jobs', arguments: JSON.stringify({ jobIds: [job.id] }) }] }) };
-    for (let i = 0; i < 2; i++) await new RecommendAgent({ store, model }).run(task.id);
-    expect((await store.getTask(task.id))?.status).toBe('FAILED');
-    expect(model.callModel).toHaveBeenCalledTimes(6);
-    expect(await store.listRecommendations()).toEqual([]);
   });
 });

@@ -14,7 +14,8 @@ describe('scheduler production contracts', () => {
     const store = new SqliteStore(':memory:'); stores.push(store);
     try {
       const searchTask = await store.createTask({ sessionId: randomUUID(), type: 'SEARCH_JOB', reason: 'React 开发岗位', payload: { company: '测试' } });
-      const model = { callModel: async (params: { tools?: unknown[] }) => {
+      const reviewed: string[][] = [];
+      const model = { callModel: async (params: { messages: unknown[]; tools?: unknown[] }) => {
         const tools = JSON.stringify(params.tools ?? []);
         if (tools.includes('exportJobs')) {
           const batchId = randomUUID();
@@ -28,16 +29,24 @@ describe('scheduler production contracts', () => {
             format: 'csv', outputPath: join(directory, 'jobs.csv'), batchRefs: [batchId], collectionStatus: 'COMPLETE',
           }) }] };
         }
-        const [job] = await store.recallJobs({ company: '测试', status: 'OPEN', limit: 100, offset: 0 });
-        const item = { jobId: job.id, score: 91, reason: 'React 开发经验匹配' };
-        if (!params.tools) return { text: JSON.stringify({ items: [{ ...item, flags: [] }], total: 1 }) };
-        return { tool_calls: [{ id: 'push', name: 'push_jobs', arguments: JSON.stringify({ recommendations: [item] }) }] };
+        const { content } = params.messages.at(-1) as { content: string };
+        const { jobs } = JSON.parse(content.split('\n').at(-1)!) as { jobs: { id: string }[] };
+        reviewed.push(jobs.map(job => job.id));
+        return { text: JSON.stringify({ target_jobs: [
+          { id: jobs[0].id, score: 91, reason: 'React 开发经验匹配', risks: [] },
+        ] }) };
       } };
       const scheduler = new BackgroundScheduler({ store, model });
       await scheduler.step();
-      expect(await store.recallJobs({ company: '测试', status: 'OPEN', limit: 100, offset: 0 })).toHaveLength(1);
-      await scheduler.step();
-      expect(await store.listRecommendations()).toMatchObject([{ score: 91 }]);
+      const jobs = await store.recallJobs({ company: '测试', status: 'OPEN', limit: 100, offset: 0 });
+      expect(jobs).toHaveLength(1);
+      expect(await store.listRecommendations()).toEqual([]);
+      const followup = await scheduler.step();
+      expect(followup).toMatchObject({ type: 'RECOMMEND_JOB', status: 'SUCCEEDED' });
+      expect(reviewed).toEqual([[jobs[0].id]]);
+      expect(await store.listRecommendations()).toMatchObject([
+        { jobId: jobs[0].id, taskId: followup!.id, score: 91, reason: 'React 开发经验匹配' },
+      ]);
     } finally { rmSync(directory, { recursive: true, force: true }); }
   });
   it('passes a claimed run ID and commits search success with its followup atomically', async () => {

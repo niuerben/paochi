@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { jobSchema, type Job, type Task, type ModelPort } from '@paochi/contracts';
+import { jobSchema, type Job } from '@paochi/contracts';
 import { SqliteStore } from '../../infrastructure/src/store.js';
 import { RecommendAgent } from '../src/runtime.js';
 import {
@@ -47,12 +47,12 @@ describe('多路召回流水线', () => {
     });
 
     await store.saveResume({
+      isActive: true,
       id: randomUUID(),
       version: 1,
       createdAt: new Date().toISOString(),
       updatedAt: new Date().toISOString(),
       content: '熟练掌握 React, TypeScript, Webpack 前端开发技术',
-      isActive: true,
     });
 
     // 2. 准备各类岗位
@@ -67,8 +67,15 @@ describe('多路召回流水线', () => {
       await store.upsertJob(job);
     }
 
-    // 模拟已投递记录
+    const historical = (['DISMISSED', 'PENDING', 'VIEWED'] as const).map(status => ({
+      status, job: createMockJob({ title: status + ' React 前端工程师' }),
+    }));
+    await store.saveJobs(historical.map(row => row.job));
     await store.saveRecommendations([
+      ...historical.map(({ job, status }) => ({
+        id: randomUUID(), jobId: job.id, status, version: 1, score: 90, reason: '已推荐',
+        createdAt: job.createdAt, updatedAt: job.updatedAt,
+      })),
       {
         id: randomUUID(),
         taskId: randomUUID(),
@@ -82,23 +89,20 @@ describe('多路召回流水线', () => {
       },
     ]);
 
-    const task: Task = {
-      id: randomUUID(),
+    const task = await store.createTask({
       sessionId: randomUUID(),
       type: 'RECOMMEND_JOB',
       reason: '前端开发岗位推荐',
       payload: {
+        jobIds: [achievedJob.id, closedJob.id, excludedJob.id, ...historical.map(row => row.job.id)],
         excludeJobIds: [excludedJob.id],
       },
-      status: 'QUEUED',
-      generation: 1,
-      attempts: 0,
-    };
+    });
 
     const candidates = await recallCandidates({ store }, task);
     const candidateIds = candidates.map((j) => j.id);
 
-    // 验证排除项
+    for (const { job } of historical) expect(candidateIds).not.toContain(job.id);
     expect(candidateIds).not.toContain(achievedJob.id);
     expect(candidateIds).not.toContain(excludedJob.id);
     expect(candidateIds).not.toContain(closedJob.id);
@@ -122,16 +126,12 @@ describe('多路召回流水线', () => {
       await store.upsertJob(job);
     }
 
-    const task: Task = {
-      id: randomUUID(),
+    const task = await store.createTask({
       sessionId: randomUUID(),
       type: 'RECOMMEND_JOB',
       reason: '大批量测试',
       payload: {},
-      status: 'QUEUED',
-      generation: 1,
-      attempts: 0,
-    };
+    });
 
     const candidates = await recallCandidates({ store }, task);
     expect(candidates.length).toBeLessThanOrEqual(200);
@@ -249,7 +249,7 @@ describe('本地规则粗排', () => {
 });
 
 describe('RecommendAgent 推荐流水线集成', () => {
-  it('超过 30 条候选时，向大模型送审条目截断为 Top 30，且打散单企最多 2 条、剔除 <60 分', async () => {
+  it('40 岗仅送审 10 岗，超量返回时按分数保留前三且不设置最低分', async () => {
     const store = new SqliteStore(':memory:');
     stores.push(store);
 
@@ -272,60 +272,29 @@ describe('RecommendAgent 推荐流水线集成', () => {
       payload: { jobIds: jobs.map((j) => j.id) },
     });
 
-    let sentCandidatesCount = 0;
-    let selectedJobId = '';
-    const mockModel: ModelPort = {
-      callModel: vi.fn(async (args) => {
-        const lastMsg = args.messages.at(-1);
-        if (lastMsg && typeof lastMsg.content === 'string') {
-          try {
-            const parsed = JSON.parse(lastMsg.content);
-            if (Array.isArray(parsed.jobs)) {
-              sentCandidatesCount = parsed.jobs.length;
-              selectedJobId = parsed.jobs[1].id;
-              // 模拟模型重排打分，其中第 0 条造 50 分（会被剔除），第 1 条造 89 分
-              const items = parsed.jobs.map((j: { id: string }, idx: number) => ({
-                jobId: j.id,
-                score: idx === 0 ? 50 : 90 - idx,
-                reason: `真实岗位证据匹配理由 ${idx}`,
-                flags: [],
-              }));
-              return { text: JSON.stringify({ items, total: items.length }) };
-            }
-          } catch {
-            // ignore
-          }
-        }
-        // 推送调用
-        return {
-          tool_calls: [
-            {
-              id: 'push_call_1',
-              name: 'push_jobs',
-              arguments: JSON.stringify({
-                recommendations: [
-                  {
-                    jobId: selectedJobId,
-                    score: 89,
-                    reason: '真实岗位证据匹配理由 1',
-                  },
-                ],
-              }),
-            },
-          ],
-        };
-      }),
-    };
+    let sent: Job[] = [];
+    const callModel = vi.fn(async ({ messages }: { messages: unknown[] }) => {
+      const { content } = messages.at(-1) as { content: string };
+      sent = JSON.parse(content.split('\n').at(-1)!).jobs;
+      const targets = [45, 89, 55, 93].map((score, index) => ({
+        id: sent[index].id, score, reason: '岗位证据 ' + index, risks: [],
+      }));
+      return { text: JSON.stringify({ target_jobs: targets }) };
+    });
 
-    const agent = new RecommendAgent({ store, model: mockModel });
-    const result = await agent.run(task.id);
-
+    const result = await new RecommendAgent({ store, model: { callModel } }).run(task.id);
     expect(result.status).toBe('SUCCEEDED');
-    // 送入大模型的候选岗位应被规则粗排截断为 30 条
-    expect(sentCandidatesCount).toBe(30);
-
-    const recommendations = await store.listRecommendations();
-    expect(recommendations.length).toBeGreaterThan(0);
-    expect(recommendations.every((r) => r.score >= 60)).toBe(true);
+    expect(callModel).toHaveBeenCalledTimes(1);
+    expect(sent).toHaveLength(10);
+    expect(new Set(sent.map(j => j.id)).size).toBe(10);
+    for (const candidate of sent) {
+      expect(jobs.find(j => j.id === candidate.id)).toMatchObject(candidate);
+      expect(candidate.status).toBe('OPEN');
+    }
+    expect(await store.listRecommendations()).toMatchObject([
+      { jobId: sent[3].id, score: 93 },
+      { jobId: sent[1].id, score: 89 },
+      { jobId: sent[2].id, score: 55 },
+    ]);
   });
 });
