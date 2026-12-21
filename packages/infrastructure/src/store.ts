@@ -221,7 +221,7 @@ export class SqliteStore implements RuntimeStorePort, JobBatchStorePort, JobStor
         CREATE TABLE IF NOT EXISTS interview_posts (id TEXT PRIMARY KEY NOT NULL, user_id TEXT NOT NULL, source TEXT NOT NULL, source_url TEXT NOT NULL, company TEXT NOT NULL, job_title TEXT NOT NULL, title TEXT NOT NULL, content TEXT NOT NULL, content_hash TEXT NOT NULL, fetched_at TEXT NOT NULL, UNIQUE(user_id, source_url));
         CREATE TABLE IF NOT EXISTS interview_campaigns (user_id TEXT NOT NULL, company TEXT NOT NULL, job_title TEXT NOT NULL, written_test_summary TEXT, written_test_pass_hint TEXT, round_hints_json TEXT NOT NULL, heatmap_json TEXT NOT NULL, synced_at TEXT NOT NULL, PRIMARY KEY(user_id, company, job_title));
         CREATE TABLE IF NOT EXISTS interview_questions (id TEXT PRIMARY KEY NOT NULL, user_id TEXT NOT NULL, company TEXT NOT NULL, job_title TEXT NOT NULL, round TEXT NOT NULL, category TEXT NOT NULL, question TEXT NOT NULL, question_key TEXT NOT NULL, answer_outline TEXT NOT NULL, frequency INTEGER NOT NULL, sources_json TEXT NOT NULL, mastery TEXT NOT NULL DEFAULT 'unprepared', updated_at TEXT NOT NULL, UNIQUE(user_id, company, job_title, question_key));
-        CREATE TABLE IF NOT EXISTS company_job_tags (company_id TEXT NOT NULL, job_tag TEXT NOT NULL, display_name TEXT NOT NULL, aliases_json TEXT NOT NULL DEFAULT '[]', related_tags_json TEXT NOT NULL DEFAULT '[]', excluded_tags_json TEXT NOT NULL DEFAULT '[]', evidence_count INTEGER NOT NULL DEFAULT 0, last_evidence_at TEXT, created_at TEXT NOT NULL, updated_at TEXT NOT NULL, PRIMARY KEY(company_id, job_tag));
+        CREATE TABLE IF NOT EXISTS company_job_tags (company_id TEXT NOT NULL, job_tag TEXT NOT NULL, display_name TEXT NOT NULL, aliases_json TEXT NOT NULL DEFAULT '[]', keywords_json TEXT NOT NULL DEFAULT '[]', related_tags_json TEXT NOT NULL DEFAULT '[]', excluded_tags_json TEXT NOT NULL DEFAULT '[]', evidence_count INTEGER NOT NULL DEFAULT 0, last_evidence_at TEXT, created_at TEXT NOT NULL, updated_at TEXT NOT NULL, PRIMARY KEY(company_id, job_tag));
       `);
       if (!this.db.prepare("SELECT 1 FROM pragma_table_info('codex_threads') WHERE name='last_synced_seq'").get()) {
         this.db.exec('ALTER TABLE codex_threads ADD COLUMN last_synced_seq INTEGER NOT NULL DEFAULT 0');
@@ -234,6 +234,9 @@ export class SqliteStore implements RuntimeStorePort, JobBatchStorePort, JobStor
       } catch {}
       try {
         this.db.exec("ALTER TABLE companies ADD COLUMN last_searched_at TEXT;");
+      } catch {}
+      try {
+        this.db.exec("ALTER TABLE company_job_tags ADD COLUMN keywords_json TEXT NOT NULL DEFAULT '[]';");
       } catch {}
       try {
         this.db.exec("ALTER TABLE runtime_records ADD COLUMN task_type TEXT GENERATED ALWAYS AS (CASE WHEN kind = 'task' THEN json_extract(payload, '$.type') ELSE NULL END) STORED;");
@@ -1118,6 +1121,8 @@ export class SqliteStore implements RuntimeStorePort, JobBatchStorePort, JobStor
         if (prop === 'getCruiseSettings') return () => obj.getCruiseSettings(userId);
         if (prop === 'saveCruiseSettings') return (patch: Record<string, unknown>) => obj.saveCruiseSettings(patch, userId);
         if (prop === 'listInterviewBank') return () => obj.listInterviewBank(userId);
+        if (prop === 'listCompanyJobTags') return (companyId: string) => obj.listCompanyJobTags(companyId);
+        if (prop === 'upsertCompanyJobTag') return (companyId: string, entry: Parameters<SqliteStore['upsertCompanyJobTag']>[1]) => obj.upsertCompanyJobTag(companyId, entry);
         if (prop === 'getInterviewCampaign') return (company: string, jobTitle: string, jobTags?: string[]) => obj.getInterviewCampaign(userId, company, jobTitle, jobTags);
         if (prop === 'upsertInterviewCampaign') return (campaign: InterviewCampaign, posts: any[]) => obj.upsertInterviewCampaign(userId, campaign, posts);
         if (prop === 'updateInterviewQuestionMastery') return (id: string, mastery: InterviewQuestion['mastery']) => obj.updateInterviewQuestionMastery(userId, id, mastery);
@@ -1135,6 +1140,37 @@ export class SqliteStore implements RuntimeStorePort, JobBatchStorePort, JobStor
     const now = new Date().toISOString();
     this.db.prepare('INSERT OR IGNORE INTO companies (id,name,aliases_json,status,created_at,updated_at) VALUES (?,?,?,\'CANDIDATE\',?,?)').run(id, normalized, '[]', now, now);
     return id;
+  }
+
+  listCompanyJobTags(companyId: string) {
+    return (this.db.prepare('SELECT job_tag, display_name, aliases_json, keywords_json, evidence_count FROM company_job_tags WHERE company_id=? ORDER BY evidence_count DESC, job_tag ASC').all(companyId) as any[]).map(row => ({
+      jobTag: row.job_tag,
+      displayName: row.display_name,
+      aliases: JSON.parse(row.aliases_json || '[]'),
+      keywords: JSON.parse(row.keywords_json || '[]'),
+      evidenceCount: Number(row.evidence_count ?? 0),
+    }));
+  }
+
+  upsertCompanyJobTag(companyId: string, entry: { jobTag: string; displayName?: string; rawJobTitle: string; keywords?: string[]; evidenceDelta?: number }) {
+    const now = new Date().toISOString();
+    const existing = this.db.prepare('SELECT aliases_json, keywords_json, evidence_count, display_name FROM company_job_tags WHERE company_id=? AND job_tag=?').get(companyId, entry.jobTag) as any;
+    const aliases = Array.from(new Set([...(existing ? JSON.parse(existing.aliases_json || '[]') : []), entry.rawJobTitle].filter(Boolean)));
+    const keywords = Array.from(new Set([...(existing ? JSON.parse(existing.keywords_json || '[]') : []), ...(entry.keywords ?? [])].filter(Boolean)));
+    const evidenceDelta = entry.evidenceDelta ?? 1;
+    const createdAt = existing ? String(existing.created_at ?? now) : now;
+    this.db.prepare(`
+      INSERT INTO company_job_tags (company_id, job_tag, display_name, aliases_json, keywords_json, evidence_count, last_evidence_at, created_at, updated_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+      ON CONFLICT(company_id, job_tag) DO UPDATE SET
+        display_name=excluded.display_name,
+        aliases_json=excluded.aliases_json,
+        keywords_json=excluded.keywords_json,
+        evidence_count=company_job_tags.evidence_count + excluded.evidence_count,
+        last_evidence_at=excluded.last_evidence_at,
+        updated_at=excluded.updated_at
+    `).run(companyId, entry.jobTag, entry.displayName ?? existing?.display_name ?? entry.jobTag, JSON.stringify(aliases), JSON.stringify(keywords), evidenceDelta, now, createdAt, now);
+    return this.listCompanyJobTags(companyId).find(item => item.jobTag === entry.jobTag);
   }
 
   listInterviewBank(userId = 'default') {
@@ -1184,9 +1220,9 @@ export class SqliteStore implements RuntimeStorePort, JobBatchStorePort, JobStor
   upsertInterviewCampaign(userId: string, campaign: InterviewCampaign, posts: any[]) {
     const c = interviewCampaignSchema.parse(campaign); const now = c.syncedAt ?? new Date().toISOString();
     const companyId = c.companyId ?? this.resolveInterviewCompanyId(c.company);
-    this.transaction(() => { const tagUpsert = this.db.prepare("INSERT INTO company_job_tags (company_id,job_tag,display_name,aliases_json,evidence_count,last_evidence_at,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?) ON CONFLICT(company_id,job_tag) DO UPDATE SET aliases_json=excluded.aliases_json,evidence_count=company_job_tags.evidence_count+excluded.evidence_count,last_evidence_at=excluded.last_evidence_at,updated_at=excluded.updated_at"); for (const tag of c.jobTags ?? []) { const existing = this.db.prepare("SELECT aliases_json FROM company_job_tags WHERE company_id=? AND job_tag=?").get(companyId, tag) as any; const aliases = Array.from(new Set([...(existing ? JSON.parse(existing.aliases_json || "[]") : []), c.jobTitle])); tagUpsert.run(companyId, tag, tag, JSON.stringify(aliases), posts.length, now, now, now); } const p = this.db.prepare("INSERT INTO interview_posts (id,user_id,source,source_url,company,job_title,title,content,content_hash,fetched_at,company_id,raw_job_title,job_tags_json,primary_job_tag,company_match_status,job_match_status,relevance_status,evidence_json,classified_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(user_id,source_url) DO UPDATE SET content=excluded.content,title=excluded.title,content_hash=excluded.content_hash,fetched_at=excluded.fetched_at,company_id=excluded.company_id,job_tags_json=excluded.job_tags_json,primary_job_tag=excluded.primary_job_tag,relevance_status=excluded.relevance_status,evidence_json=excluded.evidence_json,classified_at=excluded.classified_at"); for (const x of posts) p.run(x.id,userId,x.source,x.sourceUrl,c.company,c.jobTitle,x.title,x.content,x.contentHash,x.fetchedAt,companyId,c.jobTitle,JSON.stringify(c.jobTags ?? []),c.primaryJobTag ?? null, 'exact','exact','accepted','{}',now);
+    this.transaction(() => { const tagUpsert = this.db.prepare("INSERT INTO company_job_tags (company_id,job_tag,display_name,aliases_json,keywords_json,evidence_count,last_evidence_at,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?) ON CONFLICT(company_id,job_tag) DO UPDATE SET aliases_json=excluded.aliases_json,keywords_json=excluded.keywords_json,evidence_count=company_job_tags.evidence_count+excluded.evidence_count,last_evidence_at=excluded.last_evidence_at,updated_at=excluded.updated_at"); for (const tag of c.jobTags ?? []) { const existing = this.db.prepare("SELECT aliases_json,keywords_json FROM company_job_tags WHERE company_id=? AND job_tag=?").get(companyId, tag) as any; const aliases = Array.from(new Set([...(existing ? JSON.parse(existing.aliases_json || "[]") : []), c.jobTitle])); const keywords = Array.from(new Set([...(existing ? JSON.parse(existing.keywords_json || "[]") : []), tag, c.jobTitle])); tagUpsert.run(companyId, tag, tag, JSON.stringify(aliases), JSON.stringify(keywords), posts.length, now, now, now); } const p = this.db.prepare("INSERT INTO interview_posts (id,user_id,source,source_url,company,job_title,title,content,content_hash,fetched_at,company_id,raw_job_title,job_tags_json,primary_job_tag,company_match_status,job_match_status,relevance_status,evidence_json,classified_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(user_id,source_url) DO UPDATE SET content=excluded.content,title=excluded.title,content_hash=excluded.content_hash,fetched_at=excluded.fetched_at,company_id=excluded.company_id,job_tags_json=excluded.job_tags_json,primary_job_tag=excluded.primary_job_tag,relevance_status=excluded.relevance_status,evidence_json=excluded.evidence_json,classified_at=excluded.classified_at"); for (const x of posts) p.run(x.id,userId,x.source,x.sourceUrl,c.company,c.jobTitle,x.title,x.content,x.contentHash,x.fetchedAt,companyId,c.jobTitle,JSON.stringify(c.jobTags ?? []),c.primaryJobTag ?? null, 'exact','exact','accepted','{}',now);
       this.db.prepare("INSERT INTO interview_campaigns (user_id,company,job_title,written_test_summary,written_test_pass_hint,round_hints_json,heatmap_json,synced_at,company_id,job_tags_json,primary_job_tag,relevance_status) VALUES (?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(user_id,company,job_title) DO UPDATE SET written_test_summary=excluded.written_test_summary,written_test_pass_hint=excluded.written_test_pass_hint,round_hints_json=excluded.round_hints_json,heatmap_json=excluded.heatmap_json,synced_at=excluded.synced_at,company_id=excluded.company_id,job_tags_json=excluded.job_tags_json,primary_job_tag=excluded.primary_job_tag,relevance_status=excluded.relevance_status").run(userId,c.company,c.jobTitle,c.writtenTestSummary??null,c.writtenTestPassHint??null,JSON.stringify(c.roundHints),JSON.stringify(c.heatmap),now,companyId,JSON.stringify(c.jobTags ?? []),c.primaryJobTag ?? null,'accepted');
-      const q = this.db.prepare("INSERT INTO interview_questions (id,user_id,company,job_title,round,category,question,question_key,answer_outline,frequency,sources_json,mastery,updated_at,company_id,job_tags_json,primary_job_tag,source_post_id,evidence_span,provenance,relevance_status) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(user_id,company,job_title,question_key) DO UPDATE SET id=excluded.id,round=excluded.round,category=excluded.category,question=excluded.question,answer_outline=excluded.answer_outline,frequency=excluded.frequency,sources_json=excluded.sources_json,updated_at=excluded.updated_at,company_id=excluded.company_id,job_tags_json=excluded.job_tags_json,primary_job_tag=excluded.primary_job_tag,source_post_id=excluded.source_post_id,evidence_span=excluded.evidence_span,provenance=excluded.provenance,relevance_status=excluded.relevance_status"); for (const x of c.questions) q.run(x.id,userId,c.company,c.jobTitle,x.round,x.category,x.question,createHash('sha256').update(x.question.trim().toLowerCase()).digest('hex'),x.answerOutline,x.frequency,JSON.stringify(x.sources),x.mastery??'unprepared',now,companyId,JSON.stringify(x.jobTags ?? c.jobTags ?? []),x.primaryJobTag ?? c.primaryJobTag ?? null,x.sourcePostId ?? null,x.evidenceSpan ?? x.question,x.provenance ?? null,'accepted'); });
+       const q = this.db.prepare("INSERT INTO interview_questions (id,user_id,company,job_title,round,category,question,question_key,answer_outline,frequency,sources_json,mastery,updated_at,company_id,job_tags_json,primary_job_tag,source_post_id,evidence_span,provenance,relevance_status) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(user_id,company,job_title,question_key) DO UPDATE SET id=excluded.id,round=excluded.round,category=excluded.category,question=excluded.question,answer_outline=excluded.answer_outline,frequency=excluded.frequency,sources_json=excluded.sources_json,updated_at=excluded.updated_at,company_id=excluded.company_id,job_tags_json=excluded.job_tags_json,primary_job_tag=excluded.primary_job_tag,source_post_id=excluded.source_post_id,evidence_span=excluded.evidence_span,provenance=excluded.provenance,relevance_status=excluded.relevance_status"); for (const x of c.questions) { const key = createHash('sha256').update(x.question.trim().toLowerCase()).digest('hex'); const existing = this.db.prepare('SELECT id FROM interview_questions WHERE user_id=? AND company=? AND job_title=? AND question_key=?').get(userId,c.company,c.jobTitle,key) as any; const id = existing?.id ?? randomUUID(); q.run(id,userId,c.company,c.jobTitle,x.round,x.category,x.question,key,x.answerOutline,x.frequency,JSON.stringify(x.sources),x.mastery??'unprepared',now,companyId,JSON.stringify(x.jobTags ?? c.jobTags ?? []),x.primaryJobTag ?? c.primaryJobTag ?? null,x.sourcePostId ?? null,x.evidenceSpan ?? x.question,x.provenance ?? null,'accepted'); } });
     return this.getInterviewCampaign(userId,c.company,c.jobTitle)!;
   }
   updateInterviewQuestionMastery(userId: string, questionId: string, mastery: InterviewQuestion['mastery']) { this.db.prepare('UPDATE interview_questions SET mastery=?,updated_at=? WHERE id=? AND user_id=?').run(mastery,new Date().toISOString(),questionId,userId); return (this.db.prepare('SELECT * FROM interview_questions WHERE id=? AND user_id=?').get(questionId,userId) as any) ? this.listInterviewBank(userId).questions.find(q=>q.id===questionId) : undefined; }

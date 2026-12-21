@@ -3,6 +3,30 @@ import { createHash, randomUUID } from 'node:crypto';
 export type InterviewPost = { id: string; source: string; sourceUrl: string; title: string; content: string; contentHash: string; fetchedAt: string };
 const headers = { 'User-Agent': 'paochi-interview-research/1.0 (low frequency)', Accept: 'application/json' };
 
+export function extractCoreJobTitle(jobTitle: string): string {
+  const raw = jobTitle.replace(/[（(][^）)]*[）)]/g, ' ').replace(/[_|｜]+/g, ' ').replace(/\s+/g, ' ').trim();
+  const rules: Array<[RegExp, string]> = [
+    [/总账/, '总账'],
+    [/跨境财务|海外财务/, '跨境财务'],
+    [/财务|财资|会计|成本会计|出纳/, '财务'],
+    [/测试开发|测开/, '测试开发'],
+    [/大数据开发|数据开发/, '大数据开发'],
+    [/增长策略运营|增长运营/, '增长运营'],
+    [/策略运营/, '策略运营'],
+    [/(?:HR|hr|人力|招聘)/, 'HR招聘'],
+    [/后端开发|后端|服务端/, '后端开发'],
+    [/Agent|智能体/, 'Agent开发'],
+    [/大模型|LLM|infra/i, '大模型Infra'],
+    [/架构/, '架构师'],
+    [/算法|推荐|机器学习/, '算法'],
+    [/前端/, '前端开发'],
+    [/产品/, '产品'],
+    [/运营/, '运营'],
+  ];
+  for (const [pattern, value] of rules) if (pattern.test(raw)) return value;
+  return raw.replace(/实习生|实习|校招|社招/g, '').replace(/[-—–].*$/, '').trim().slice(0, 40) || '综合岗位';
+}
+
 async function requestJson(url: string, init: RequestInit = {}, timeoutMs = 15000): Promise<any> {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
@@ -46,14 +70,15 @@ async function requestText(url: string, timeoutMs = 15000): Promise<string> {
 }
 
 export async function scrapeZcmima(company: string, jobTitle: string): Promise<InterviewPost[]> {
+  const coreJobTitle = extractCoreJobTitle(jobTitle);
   const roleTerms = Array.from(new Set([
-    jobTitle,
-    /总账/.test(jobTitle) ? '总账' : '',
-    /财务|会计|成本/.test(jobTitle) ? '财务' : '',
-    /会计|财务|总账/.test(jobTitle) ? '会计' : '',
+    coreJobTitle,
+    /总账/.test(coreJobTitle) ? '总账' : '',
+    /财务|会计|成本/.test(coreJobTitle) ? '财务' : '',
+    /会计|财务|总账/.test(coreJobTitle) ? '会计' : '',
     company,
   ].filter(Boolean)));
-  const queries = Array.from(new Set([`${company} ${jobTitle}`, ...roleTerms.map(term => `${company} ${term}`), company]));
+  const queries = Array.from(new Set([`${company} ${coreJobTitle}`, ...roleTerms.map(term => `${company} ${term}`), company]));
   const discovered = new Map<string, { title: string; score: number }>();
   for (const query of queries) {
     const html = await requestText(`https://mianti.zcmima.cn/s.html?q=${encodeURIComponent(query)}`);
@@ -77,7 +102,7 @@ export async function scrapeZcmima(company: string, jobTitle: string): Promise<I
 }
 
 export async function scrapeJuejin(company: string, jobTitle: string): Promise<InterviewPost[]> {
-  const search = await requestJson('https://api.juejin.cn/search_api/v1/search', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ key_word: `${company} ${jobTitle} 面经`, id_type: 2, limit: 10, cursor: '0', search_type: 0, sort_type: 0 }) });
+  const search = await requestJson('https://api.juejin.cn/search_api/v1/search', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ key_word: `${company} ${extractCoreJobTitle(jobTitle)} 面经`, id_type: 2, limit: 10, cursor: '0', search_type: 0, sort_type: 0 }) });
   const results = Array.isArray(search.data) ? search.data : [];
   const posts = await Promise.all(results.map(async (item: any) => {
     const info = item?.result_model?.article_info ?? item?.article_info;
@@ -99,7 +124,8 @@ async function githubSearch(endpoint: string, query: string): Promise<any[]> {
 }
 
 export async function scrapeGithub(company: string, jobTitle: string): Promise<InterviewPost[]> {
-  const [repositories, issues] = await Promise.all([githubSearch('repositories', `${company} ${jobTitle} 面经`).catch(() => []), githubSearch('issues', `${company} 面经`).catch(() => [])]);
+  const coreJobTitle = extractCoreJobTitle(jobTitle);
+  const [repositories, issues] = await Promise.all([githubSearch('repositories', `${company} ${coreJobTitle} 面经`).catch(() => []), githubSearch('issues', `${company} ${coreJobTitle} 面经`).catch(() => [])]);
   const posts: InterviewPost[] = [];
   for (const repo of repositories.slice(0, 6)) {
     let content = repo.description ?? '';
@@ -114,12 +140,13 @@ export async function scrapeGithub(company: string, jobTitle: string): Promise<I
 }
 
 export async function scrapeNowcoder(company: string, jobTitle: string): Promise<InterviewPost[]> {
-  const terms = /总账|财务|会计|跨境/.test(jobTitle) ? ['总账实习生 面经', '财务 面经', '会计 面经', '财经 面试', '实习 面试'] : [`${jobTitle} 面经`];
+  const coreJobTitle = extractCoreJobTitle(jobTitle);
+  const terms = /总账|财务|会计|跨境/.test(coreJobTitle) ? ['总账实习生 面经', '财务 面经', '会计 面经', '财经 面试', '实习 面试'] : [`${coreJobTitle} 面经`];
   const unique = new Map<string, InterviewPost>();
   for (const term of terms) {
     const search = await requestJson('https://gw-c.nowcoder.com/api/sparta/pc/search', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ query: `${company} ${term}`, page: 1, pageSize: 10 }) });
     if (search?.success !== true) throw new Error(`牛客公开搜索失败：${search?.msg ?? '未知响应'}`);
-    for (const record of search?.data?.records ?? []) { const data = record?.data ?? {}; const moment = data.momentData ?? {}; const title = moment.title ?? record.title ?? `${company} ${jobTitle} 牛客面经`; const content = moment.content ?? moment.text ?? data.content ?? ''; if (content.length >= 80) { const post = makePost('nowcoder', `https://www.nowcoder.com/feed/main/detail/${moment.id ?? record.entityDataId}`, title, content); unique.set(post.sourceUrl, post); } }
+    for (const record of search?.data?.records ?? []) { const data = record?.data ?? {}; const moment = data.momentData ?? {}; const title = moment.title ?? record.title ?? `${company} ${coreJobTitle} 牛客面经`; const content = moment.content ?? moment.text ?? data.content ?? ''; if (content.length >= 80) { const post = makePost('nowcoder', `https://www.nowcoder.com/feed/main/detail/${moment.id ?? record.entityDataId}`, title, content); unique.set(post.sourceUrl, post); } }
   }
   return [...unique.values()];
 }

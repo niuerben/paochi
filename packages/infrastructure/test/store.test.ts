@@ -448,10 +448,10 @@ describe('SqliteRuntimeStore', () => {
   });
 
   const interviewFixture = (question: string, mastery: 'unprepared' | 'fuzzy' | 'mastered' = 'unprepared'): InterviewCampaign => ({
-    company: '字节跳动', jobTitle: '后端开发', writtenTestSummary: '笔试', writtenTestPassHint: '先做基础题',
+    company: '字节跳动', jobTitle: '后端开发', jobTags: ['backend'], primaryJobTag: 'backend', writtenTestSummary: '笔试', writtenTestPassHint: '先做基础题',
     roundHints: { written: '编程', round1: '基础', round2: '设计', hr: '沟通' },
     heatmap: [{ topic: '基础八股', counts: { written: 0, round1: 1, round2: 0, hr: 0 } }],
-    questions: [{ id: createHash('sha1').update(question).digest('hex'), company: '字节跳动', jobTitle: '后端开发', round: 'round1', category: '基础八股', question, answerOutline: '说明原理和边界', frequency: 1, sources: ['https://example.test/post'], mastery }],
+    questions: [{ id: createHash('sha1').update(question).digest('hex'), company: '字节跳动', jobTitle: '后端开发', round: 'round1', category: '基础八股', question, answerOutline: '说明原理和边界', frequency: 1, sources: ['https://example.test/post'], mastery, jobTags: ['backend'], relevanceStatus: 'accepted' }],
   });
   const interviewPost = (url = 'https://example.test/post') => ({ id: randomUUID(), source: 'manual', sourceUrl: url, title: '测试面经', content: '问题：请解释 JVM 垃圾回收器如何选择以及线上如何排查。', contentHash: createHash('sha256').update(url).digest('hex'), fetchedAt: new Date().toISOString() });
 
@@ -488,5 +488,17 @@ describe('SqliteRuntimeStore', () => {
     const row = sql.prepare('SELECT * FROM company_job_tags WHERE company_id=? AND job_tag=?').get('company-test', 'cross_border_finance') as any;
     expect(JSON.parse(row.aliases_json)).toEqual(['后端开发']);
     expect(row.evidence_count).toBe(2);
+  });
+
+  it('公司级 job_tag 追加别名和 keywords 且重复写入不重复', () => {
+    const first = store.upsertCompanyJobTag('company-fast', { jobTag: 'agent', displayName: 'Agent开发', rawJobTitle: 'AI应用开发', keywords: ['Agent', '智能体'] });
+    store.upsertCompanyJobTag('company-fast', { jobTag: 'agent', rawJobTitle: 'AI应用开发', keywords: ['智能体', 'MCP'], evidenceDelta: 0 });
+    expect(first?.jobTag).toBe('agent');
+    expect(store.listCompanyJobTags('company-fast')).toEqual([expect.objectContaining({
+      jobTag: 'agent',
+      aliases: ['AI应用开发'],
+      keywords: ['Agent', '智能体', 'MCP'],
+      evidenceCount: 1,
+    })]);
   });
 });
