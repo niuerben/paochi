@@ -21,6 +21,7 @@ export type TaskType = z.infer<typeof taskTypeSchema>;
 export const taskSchema = base.extend({
   sessionId: id,
   type: taskTypeSchema,
+  priority: z.number().int().default(0).optional(),
   subject,
   reason: z.string(),
   payload: z.record(z.string(), z.unknown()),

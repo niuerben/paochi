@@ -66,6 +66,7 @@ export interface RuntimeStorePort {
   createTask(input: {
     sessionId: string;
     type: TaskType;
+    priority?: number;
     subject?: string;
     reason: string;
     payload?: Record<string, unknown>;
@@ -112,6 +113,7 @@ export interface RuntimeStorePort {
     status: Task['status'],
     options?: {
       checkpoint?: Checkpoint;
+      followupTask?: Parameters<RuntimeStorePort['createTask']>[0];
       expectedGeneration?: number;
       error?: string;
       runUpdates?: Partial<Pick<Run, 'modelCalls' | 'toolCalls' | 'finishedAt' | 'durationMs' | 'error'>>;

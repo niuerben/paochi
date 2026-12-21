@@ -18,6 +18,7 @@ import {
 } from '../infrastructure/browser.js';
 
 export const createTaskInputSchema = z.object({
+  priority: z.number().int().optional().describe('后台任务优先级，数值越大越优先，主助手默认 100'),
   type: taskTypeSchema.describe('待创建的任务类型，支持 SEARCH_JOB / RECOMMEND_JOB / MAIN'),
   reason: z.string().trim().min(1).describe('创建任务的原因或业务目标'),
   payload: z.record(z.string(), z.unknown()).default({}).describe('任务执行业务载荷参数'),

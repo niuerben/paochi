@@ -1182,6 +1182,7 @@ export class MainAgent extends AgentRuntime {
           const created = await deps.store.createTask({
             sessionId: task.sessionId,
             type: parsed.type,
+            priority: parsed.priority ?? 100,
             reason: parsed.reason,
             payload: parsed.payload,
             dedupeKey: parsed.dedupeKey ?? `main:${task.id}:${createHash('sha256').update(JSON.stringify(parsed)).digest('hex')}`,

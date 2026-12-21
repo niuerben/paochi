@@ -378,6 +378,7 @@ export class BackgroundScheduler {
                 ...(enqueueRecommendation || discoveredJobs.length ? { discoveredJobs } : {}),
                 ...(enqueueRecommendation ? { followupTask: {
                   sessionId: task.sessionId, type: 'RECOMMEND_JOB',
+                  priority: task.priority ?? 0,
                   reason: `为 ${company ?? '目标企业'} 新发现岗位执行智能推荐打分；原始目标：${task.reason}`,
                   payload: { ...task.payload, cruiseProgress: undefined, sourceTaskId: task.id,
                     ...(cruise ? { jobIds: freshIds } : {}) },
@@ -436,7 +437,21 @@ export class BackgroundScheduler {
             await this.store.commitTask(task.id, run.id, 'FAILED', {
               expectedGeneration: run.generation, error: error instanceof Error ? error.message : 'CRUISE_EXECUTION_FAILED',
             });
-            if (search) await releaseTaskPages(task.id);
+            try {
+              // 失败提交通过代次校验后再写冷却，避免经代理重新核验详情。
+              const owner = task.payload.ownerKey;
+              if (company && typeof owner === 'string') {
+                const role = classifyRole(profile?.roles[0] ?? '') || profile?.roles[0] || '未指定';
+                const previous = this.store.getCruiseState?.(owner, role).find(s => s.company === company);
+                const now = Date.now();
+                this.store.saveCruiseState?.(owner, {
+                  role, company, firstAt: previous?.firstAt ?? now, lastYieldAt: previous?.lastYieldAt,
+                  checkedAt: now, failure: true, dueAt: now + 3600000,
+                });
+              }
+            } finally {
+              if (search) await releaseTaskPages(task.id);
+            }
           } finally {
             clearInterval(heartbeat);
           }

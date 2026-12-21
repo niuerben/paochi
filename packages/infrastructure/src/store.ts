@@ -1648,6 +1648,7 @@ export class SqliteStore implements RuntimeStorePort, JobBatchStorePort, JobStor
       updatedAt: now,
       sessionId: input.sessionId,
       type: input.type,
+      priority: input.priority ?? 0,
       subject: { kind: 'conversation', id: input.subject ?? input.sessionId, version: 0 },
       reason: input.reason,
       payload: input.payload ?? {},
@@ -1658,8 +1659,8 @@ export class SqliteStore implements RuntimeStorePort, JobBatchStorePort, JobStor
     });
     if (input.dedupeKey !== undefined) {
       const existing = this.db.prepare(`SELECT payload FROM runtime_records WHERE kind = 'task'
-        AND json_extract(payload, '$.sessionId') = ? AND json_extract(payload, '$.type') = ?
-        AND json_extract(payload, '$.dedupeKey') = ? LIMIT 1`).get(input.sessionId, input.type, input.dedupeKey);
+        AND user_id = ? AND json_extract(payload, '$.sessionId') = ? AND json_extract(payload, '$.type') = ?
+        AND json_extract(payload, '$.dedupeKey') = ? LIMIT 1`).get(userId, input.sessionId, input.type, input.dedupeKey);
       if (existing) return taskSchema.parse(JSON.parse(String(existing.payload)));
     }
     this.db
@@ -1735,7 +1736,8 @@ export class SqliteStore implements RuntimeStorePort, JobBatchStorePort, JobStor
         AND ((json_extract(payload, '$.status') = 'QUEUED'
           AND (json_extract(payload, '$.leaseUntil') IS NULL OR json_extract(payload, '$.leaseUntil') <= ?))
           OR (json_extract(payload, '$.status') = 'RUNNING' AND json_extract(payload, '$.leaseUntil') <= ?))
-      ORDER BY CASE WHEN task_type = 'RECOMMEND_JOB' AND json_extract(payload, '$.payload.cruise') = 1 THEN 0 ELSE 1 END,
+      ORDER BY COALESCE(CAST(json_extract(payload, '$.priority') AS INTEGER), 0) DESC,
+               CASE WHEN task_type = 'RECOMMEND_JOB' AND json_extract(payload, '$.payload.cruise') = 1 THEN 0 ELSE 1 END,
                CASE WHEN json_extract(payload, '$.payload.cruise') = 1
                     THEN json_extract(payload, '$.updatedAt')
                     ELSE json_extract(payload, '$.createdAt') END ASC, rowid ASC
@@ -1848,7 +1850,6 @@ export class SqliteStore implements RuntimeStorePort, JobBatchStorePort, JobStor
     runId: string,
     status: Task['status'],
     options: NonNullable<Parameters<RuntimeStorePort['commitTask']>[3]> & {
-      followupTask?: Parameters<RuntimeStorePort['createTask']>[0];
       discoveredJobs?: Job[];
       cruiseProgress?: { uniqueJobs: number; stalledRuns: number; checkedIds: string[]; detailsPending: boolean };
     } = {},
