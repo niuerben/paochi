@@ -1,6 +1,6 @@
 import type { Task, TaskType, Run, Checkpoint, ToolExecution } from '../agent/runtime.js';
 import type {
-  Preference,
+  Preference, PreferenceWeight, WeightAdjustment,
   Resume,
   Job,
   JobQuery,
@@ -123,6 +123,8 @@ export interface RuntimeStorePort {
 
 /** 个人偏好持久化端口 */
 export interface PreferenceStorePort {
+  listPreferenceWeights?(userId?: string): Promise<PreferenceWeight[]>;
+  adjustPreferenceWeights?(userId: string | WeightAdjustment[], items?: WeightAdjustment[]): Promise<PreferenceWeight[]>;
   getLatestPreference(): Promise<Preference | undefined>;
   savePreference(preference: Preference): Promise<void>;
 }

@@ -25,6 +25,7 @@ import {
   type Session,
   fetchInterviewInput, updateInterviewMasteryInput, importInterviewInput,
 } from '@paochi/contracts';
+import { companyWeight, isBlocked, jobWeights, parsePreferenceWeightSignals } from '../../../../packages/agent/src/preference-weights.js';
 import { planCruise, classifyRole } from '../../../../packages/agent/src/cruise.js';
 import { buildSearchProfile, scoreJobMatch, evaluateMatch } from '../../../../packages/agent/src/recommendation.js';
 import { MainAgent } from '../../../../packages/agent/src/runtime.js';
@@ -296,7 +297,7 @@ export function createServerApp(options: ServerAppOptions) {
       store.listAllMessages(200, userId),
       store.listTasksByUser(userId, 100),
     ]);
-    const profile = buildSearchProfile({ preference: pref, resume: res });
+    const profile = buildSearchProfile({ preference: pref, resume: res, weights: await store.listPreferenceWeights(userId) });
     const jobs = rawJobs.map(job => {
       const match = evaluateMatch(job, profile);
       return { ...job, matchScore: match.score, matchEvidence: match.evidence };
@@ -545,6 +546,10 @@ export function createServerApp(options: ServerAppOptions) {
       return c.json(fail('INVALID_INPUT', parsed.error.issues[0]?.message ?? '消息内容不能为空'), 400);
     }
 
+    const signals = parsePreferenceWeightSignals(parsed.data.text);
+    const applySignals = async () => {
+      if (signals.length && userId !== GUEST_USER_ID) await store.adjustPreferenceWeights(userId, signals);
+    };
     if (parsed.data.runtimeType === 'codex') {
       if (userId === GUEST_USER_ID) return c.json(fail('UNAUTHENTICATED', '请先登录'), 401);
       if (body.sessionId !== undefined && (typeof body.sessionId !== 'string' || !await store.getSession(body.sessionId, userId))) {
@@ -555,6 +560,7 @@ export function createServerApp(options: ServerAppOptions) {
       busy.add(key);
       try {
         const session = await ensureDefaultSession(userId, body.sessionId);
+        await applySignals();
         const task = await runCodexTurn(store, user, session.id, parsed.data,
           (event, params) => publishCodexEvent(userId, event, params));
         return c.json(ok(task));
@@ -578,6 +584,7 @@ export function createServerApp(options: ServerAppOptions) {
       text: parsed.data.text,
     };
     await store.appendMessage(userMessage, userId);
+    await applySignals();
     await store.appendEvent({
       type: 'message.created',
       entityKind: 'message',
@@ -620,7 +627,7 @@ export function createServerApp(options: ServerAppOptions) {
         sessionId: session.id,
         type: 'MAIN',
         reason: 'USER_MESSAGE',
-        payload: { text: parsed.data.text, cruiseSummary },
+        payload: { text: parsed.data.text, cruiseSummary, weightsApplied: signals.length > 0 },
         dedupeKey: `main-msg:${userMessage.id}`,
       },
       userId,
@@ -747,7 +754,7 @@ export function createServerApp(options: ServerAppOptions) {
     const [preference, resume] = await Promise.all([
       store.getLatestPreference(user.id), store.getLatestResume(user.id),
     ]);
-    const profile = buildSearchProfile({ preference, resume });
+    const profile = buildSearchProfile({ preference, resume, weights: await store.listPreferenceWeights(user.id) });
     const page = await store.recallJobsPage(
       {
         status,
@@ -771,7 +778,7 @@ export function createServerApp(options: ServerAppOptions) {
     if (!job) {
       return c.json(fail('NOT_FOUND', '未找到对应岗位'), 404);
     }
-    const match = evaluateMatch(job, buildSearchProfile({ preference: await store.getLatestPreference(user.id),
+    const match = evaluateMatch(job, buildSearchProfile({ weights: await store.listPreferenceWeights(user.id), preference: await store.getLatestPreference(user.id),
       resume: await store.getLatestResume(user.id) }));
     return c.json(ok({ ...job, matchScore: match.score, matchEvidence: match.evidence }));
   });
@@ -809,11 +816,16 @@ export function createServerApp(options: ServerAppOptions) {
     if (history.some(t => t.payload.cruise && t.status === 'RUNNING' && Date.parse(t.leaseUntil ?? '') > Date.now())) {
       return { pushedCount: 0, skippedCompanies: [], deferredQuietMode: false, locked: true };
     }
+    const weights = await scoped.listPreferenceWeights();
+    const allowed = (name: string) => {
+      const weight = companyWeight(weights, name);
+      return !weight || !isBlocked(weight);
+    };
     const pending = history.filter(t => t.payload.cruise &&
       (t.status === 'QUEUED' || t.status === 'RUNNING' && Date.parse(t.leaseUntil ?? '') <= Date.now()));
     // 旧版搜索超时可能留下无推荐任务的已入库岗位，先按当前主简历补评。
     if (!pending.some(t => t.type === 'RECOMMEND_JOB')) {
-      const profile = buildSearchProfile({ preference: await scoped.getLatestPreference(), resume: await scoped.getLatestResume() });
+      const profile = buildSearchProfile({ weights, preference: await scoped.getLatestPreference(), resume: await scoped.getLatestResume() });
       const known = await scoped.listRecommendations({ includeDismissed: true });
       if (known.filter(r => r.status === 'PENDING' || r.status === 'VIEWED').length < 3) {
         const seen = new Set(known.map(r => r.jobId));
@@ -825,8 +837,8 @@ export function createServerApp(options: ServerAppOptions) {
           }
         }
         const page = await store.recallJobsPage({ status: 'OPEN', limit: 10 }, userId,
-          job => seen.has(job.id) ? -1 : scoreJobMatch(job, { profile }));
-        const jobIds = page.items.filter(job => !seen.has(job.id)).map(job => job.id);
+          job => seen.has(job.id) || jobWeights(weights, job).some(isBlocked) ? -1 : scoreJobMatch(job, { profile }));
+        const jobIds = page.items.filter(job => !seen.has(job.id) && !jobWeights(weights, job).some(isBlocked)).map(job => job.id);
         if (jobIds.length) {
           const digest = createHash('sha256').update(JSON.stringify([userId, profile, jobIds])).digest('hex');
           const prior = history.find(t => t.dedupeKey.startsWith('resume_match_' + digest));
@@ -857,13 +869,13 @@ export function createServerApp(options: ServerAppOptions) {
         t.status === 'CANCELLED' && Date.parse(t.updatedAt) > saved.checkedAt && Date.parse(t.createdAt) >= saved.checkedAt);
       const prior = invalidated ? undefined : saved;
       const used = saved?.used ?? 0;
-      const companies = await store.listCompanies(10000);
+      const companies = (await store.listCompanies(10000)).filter(c => allowed(c.name));
       const checked = new Set(history.filter(t => t.type === 'SEARCH_JOB' && t.payload.cruise &&
         t.status !== 'CANCELLED' && Date.parse(t.updatedAt) >= today &&
         (t.payload.profile as typeof profile | undefined)?.roles?.[0] === profile.roles[0]).map(t => t.payload.company));
       if (used >= budget) return { pushedCount: 0, skippedCompanies: [], deferredQuietMode: false };
       const facts = store.listCompanyRoles();
-      let plan = prior?.plan;
+      let plan = prior?.plan?.filter(allowed);
       if (prior && plan?.length === 0) {
         // 计划耗尽后仅补入新核实的同职能企业，沿用预算和冷却，不再发起模型探索。
         const fresh = new Set(facts.filter(r => r.observedAt > prior.checkedAt && r.role === role &&
@@ -873,7 +885,7 @@ export function createServerApp(options: ServerAppOptions) {
         if (!plan.length) return { pushedCount: 0, skippedCompanies: [], deferredQuietMode: false };
       }
       plan ??= (await planCruise(profile, companies.filter(c => !checked.has(c.name)),
-        facts, states, model, nowMs, budget - used)).map(c => c.name);
+        facts, states, model, nowMs, budget - used, weights)).map(c => c.name);
       if (!store.hasActiveSession(userId)) throw new Error('SESSION_ENDED');
       const company = companies.find(c => c.name === plan[0] && c.status === 'VERIFIED' && !checked.has(c.name));
       if (company) await new DefaultTaskGenerator(scoped).generateDefaultSearchTask(company, userId);
@@ -1009,6 +1021,7 @@ export function createServerApp(options: ServerAppOptions) {
       store.listRecommendations({ includeDismissed: true }, user.id),
     ]);
 
+    const weights = await store.listPreferenceWeights(user.id);
     const recommendedJobIds = new Set(existingRecs.map((r) => r.jobId));
     const prefText = (pref?.promptText ?? '').toLowerCase();
     const resumeText = (resume?.content ?? '').toLowerCase();
@@ -1031,7 +1044,7 @@ export function createServerApp(options: ServerAppOptions) {
 
     const candidates: Array<{ job: (typeof openJobs)[number]; score: number; reason: string }> = [];
     for (const job of openJobs) {
-      if (recommendedJobIds.has(job.id)) continue;
+      if (recommendedJobIds.has(job.id) || jobWeights(weights, job).some(isBlocked)) continue;
       const haystackTitle = job.title.toLowerCase();
       const haystackBody = `${job.title} ${job.company} ${job.text}`.toLowerCase();
 
@@ -1137,7 +1150,20 @@ export function createServerApp(options: ServerAppOptions) {
       return c.json(fail('INVALID_INPUT', parsed.error.issues[0]?.message ?? '参数无效'), 400);
     }
 
-    const dismissedCount = await store.dismissRecommendations(parsed.data.jobIds, user.id);
+    const jobIds = [...new Set(parsed.data.jobIds)];
+    const active = new Set((await store.listRecommendations({}, user.id)).map(r => r.jobId));
+    const dismissedCount = await store.dismissRecommendations(jobIds, user.id);
+    const adjustments = [];
+    for (const id of jobIds) {
+      const job = await store.getJobById(id, user.id);
+      if (!job) continue;
+      if (active.has(id) && dismissedCount) adjustments.push({
+        targetType: 'company' as const, targetKey: job.company, delta: -20, reason: parsed.data.reason ?? '不感兴趣',
+      });
+      const trait = parsed.data.reason?.trim();
+      if (trait) adjustments.push({ targetType: 'trait' as const, targetKey: trait, delta: -25, reason: '不感兴趣' });
+    }
+    if (adjustments.length) await store.adjustPreferenceWeights(user.id, adjustments);
     const threshold = Math.max(
       1,
       Number(options.env?.NEGATIVE_REWRITE_THRESHOLD ?? process.env.NEGATIVE_REWRITE_THRESHOLD ?? 5) || 5,
@@ -1152,7 +1178,7 @@ export function createServerApp(options: ServerAppOptions) {
     let pref = await store.getLatestPreference(user.id);
     if (!pref) {
       pref = {
-        id: DEFAULT_PREF_ID,
+        id: randomUUID(),
         version: 1,
         createdAt: now,
         updatedAt: now,

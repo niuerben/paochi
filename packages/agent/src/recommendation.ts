@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import { CodexAppServerBridge } from '../../infrastructure/src/codex-app-server.js';
 import {
-  type Job,
+  type Job, type PreferenceWeight,
   type Task,
   type JobStorePort,
   type RecommendationStorePort,
@@ -11,10 +11,12 @@ import {
   type Resume,
 } from '@paochi/contracts';
 
+import { isBlocked, jobWeights } from './preference-weights.js';
 import { classifyRole } from './cruise.js';
 import { extractEvidence } from '../../infrastructure/src/resume-analyzer.js';
 
 export interface CoarseRankingContext {
+  weights?: PreferenceWeight[];
   profile?: ReturnType<typeof buildSearchProfile>;
   preference?: Preference | null;
   resume?: Resume | null;
@@ -46,8 +48,10 @@ function extractCities(text?: string): string[] {
 
 function extractRoles(text = ''): string[] {
   const roles = text.split(/[。；;\n]/).filter(line => !/^(偏好|优先有|技术栈|掌握|熟悉|不考虑)/.test(line.trim()))
-    .flatMap(line => line.split(/[、，,|/]/)).map(s => s.trim()
-    .replace(/^(?:意向岗位|求职意向|目标岗位|期望|希望|寻找|想找|只看|优先考虑|倾向|应聘|想做|求职|找工作|找)\s*[:：]?\s*/, '')
+    .flatMap(line => line.split(/[，,]/))
+    .filter(s => !/压力太大|太远|太累|怎么又|不喜欢|不想|远离|别推|绝不去|想去|都可以|也行|看看|优先看|[?？]/.test(s))
+    .flatMap(line => line.split(/[、|/]/)).map(s => s.trim()
+    .replace(/^(?:我想干|我想做|意向岗位|求职意向|目标岗位|期望|希望|寻找|想找|只看|优先考虑|倾向|应聘|想做|求职|找工作|找)\s*[:：]?\s*/, '')
     .replace(/(?:岗位|职位|岗|日常实习|实习生|实习|方向|工作)$/, '').trim());
   return roles.filter(s => s.length >= 2 && s.length <= 24 && !COMMON_CITIES.includes(s) &&
     !/^(?:优先|偏好|不|排除|拒绝|只要|技术栈|要求|熟悉|熟练|掌握|薪资|城市|地点|默认|期望|本科|硕士|全职|兼职|校招|社招|远程|20\d\d)|公司|实践|经验|薪|不限/.test(s));
@@ -96,7 +100,7 @@ export function buildSearchProfile(context: CoarseRankingContext) {
   const degree = ['博士','硕士','本科','大专'].find(d => (education || content).includes(d)) ??
     (content.includes('学士') ? '本科' : content.match(/学历[：: ]*(博士|硕士|本科|大专)/)?.[1]);
   const keywords = roles.length ? roles : terms.slice(0, 4);
-  return { roles, terms, keywords, year, preference: pref, degree, intern, experience, workRoles,
+  return { weights: context.weights, roles, terms, keywords, year, preference: pref, degree, intern, experience, workRoles,
     resumeVersion: resume?.version, preferenceVersion: context.preference?.version };
 }
 
@@ -132,10 +136,11 @@ export async function recallCandidates(
     }
   }
 
+  const weights = await deps.store.listPreferenceWeights?.() ?? [];
   const candidateMap = new Map<string, Job>();
 
   const addJob = (job?: Job | null) => {
-    if (!job || job.status !== 'OPEN' || excludedSet.has(job.id)) return;
+    if (!job || job.status !== 'OPEN' || excludedSet.has(job.id) || jobWeights(weights, job).some(isBlocked)) return;
     if (candidateMap.size < 200 && !candidateMap.has(job.id)) {
       candidateMap.set(job.id, job);
     }
@@ -252,7 +257,8 @@ export async function selectTargetJobsWithLlm(input: CoarseRankingContext & {
   invoker?: SelectionInvoker;
   timeoutMs?: number;
 }): Promise<TargetJob[]> {
-  const jobs = input.jobs.filter(j => j.status === 'OPEN').slice(0, 10);
+  const weights = input.weights ?? input.profile?.weights ?? [];
+  const jobs = input.jobs.filter(j => j.status === 'OPEN' && !jobWeights(weights, j).some(isBlocked)).slice(0, 10);
   if (!jobs.length) return [];
   const ids = new Set(jobs.map(j => j.id));
   const prompt = [
@@ -262,7 +268,10 @@ export async function selectTargetJobsWithLlm(input: CoarseRankingContext & {
     '排除非OPEN、学历或届别不符、经验严重不足、社招/校招/实习身份冲突、城市硬限制不符、职能完全不符。区分优先条件与硬要求。',
     '同职能且地点匹配时，编程语言不同可作为迁移风险。只要确有投递价值，在3个名额内尽量覆盖，不能用缺少某一技能代替职能判断。',
     '考虑相邻职能与可迁移能力。在读校招生未明确拒绝实习时可考虑在校生实习。未提及院校背景或技能如FPGA列入risks，不据此判定冲突。',
-    JSON.stringify({ resume: input.resume?.content, preference: input.preference?.promptText, criteria: input.criteria,
+    '结构化偏好优先于冲突的旧文本。匹配度相当时优先正向目标，降低负分目标排名，禁止推荐屏蔽目标。',
+    JSON.stringify({ weights: weights.map(({ targetType, targetKey, score, hardBlock }) => ({
+      targetType, targetKey, score, effect: hardBlock || score <= -80 ? '屏蔽' : score > 0 ? '正向' : score < 0 ? '降权' : '中性',
+    })), resume: input.resume?.content, preference: input.preference?.promptText, criteria: input.criteria,
       jobs: jobs.map(({ id, company, title, locations, status, text, requirements, responsibilities }) =>
         ({ id, company, title, locations, status, text, requirements, responsibilities })) }),
   ].join('\n');
@@ -336,7 +345,8 @@ export function evaluateMatch(job: Job, profile: ReturnType<typeof buildSearchPr
     }
   }
   if (job.status === 'CLOSED') gaps.push('岗位关闭');
-  const cities = extractCities(preference);
+  const cities = extractCities(preference).filter(city => !profile.weights?.some(w =>
+    w.targetType === 'city' && w.targetKey === city && (w.score < 0 || isBlocked(w))));
   const locations = job.locations.join(' ') || (job.location?.status === 'known' ? String(job.location.value) : '');
   const cityMatch = cities.some(c => locations.includes(c));
   if (locations && cities.length && !cityMatch && /仅限|只看|只考虑/.test(preference)) gaps.push('地点不符');
@@ -352,8 +362,11 @@ export function evaluateMatch(job: Job, profile: ReturnType<typeof buildSearchPr
   const eligibility = gaps.some(g => !g.endsWith('待核实') && /学历|届别|身份|经验/.test(g)) ? 0 : role
     ? 14 + (degree && required ? 3 : 0) + (year && cohorts.includes(year) || intern && internship ||
       minYears && experience >= minYears ? 3 : 0) : 0;
-  const pref = role && (cityMatch || preference.includes(job.company) || intern && internship) ? 5 : 0;
-  const cap = job.status === 'CLOSED' ? 0 : conflict ? (close ? 49 : 24) : gaps.some(g => !g.endsWith('待核实')) ? 49
+  const signals = jobWeights(profile.weights ?? [], job);
+  const net = signals.reduce((sum, w) => sum + w.score, 0);
+  const pref = !role ? 0 : net < 0 ? -5 : cityMatch || net > 0 || intern && internship ? 5 : 0;
+  if (signals.some(isBlocked)) gaps.push('偏好屏蔽');
+  const cap = job.status === 'CLOSED' || signals.some(isBlocked) ? 0 : conflict ? (close ? 49 : 24) : gaps.some(g => !g.endsWith('待核实')) ? 49
     : gaps.length ? Math.max(0, 79 - 5 * gaps.length) : 100;
   const score = Math.min(cap, role + skills + eligibility + pref);
   return { score, evidence: { role, skills, eligibility, preference: pref, matched, gaps } };

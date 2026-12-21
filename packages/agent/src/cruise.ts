@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
-import type { CompanyDirectory, CompanyRoleEvidence, CruiseState, ModelPort } from '@paochi/contracts';
+import { companyWeight, isBlocked } from './preference-weights.js';
+import type { PreferenceWeight, CompanyDirectory, CompanyRoleEvidence, CruiseState, ModelPort } from '@paochi/contracts';
 import type { buildSearchProfile } from './recommendation.js';
 
 type Profile = ReturnType<typeof buildSearchProfile>;
@@ -46,7 +47,7 @@ export async function rankExploration(model: ModelPort, profile: Profile, candid
 
 // 一次生成当日队列，后续调度只消费尚未执行的企业。
 export async function planCruise(profile: Profile, companies: CompanyDirectory[], evidence: CompanyRoleEvidence[],
-  states: CruiseState[], model: ModelPort, now: number, limit: number) {
+  states: CruiseState[], model: ModelPort, now: number, limit: number, weights: PreferenceWeight[] = profile.weights ?? []) {
   const state = new Map(states.map(s => [s.company, s]));
   const eligible = companies.filter(c => c.status === 'VERIFIED' && !/site:|加入我们|\s{3,}|\bsearch\b|投递系统/i.test(c.name) && (state.get(c.name)?.dueAt ?? 0) <= now &&
     [c.atsUrl, c.campusUrl, c.socialUrl, c.internshipUrl].some(url => url?.startsWith('https://') &&
@@ -78,16 +79,18 @@ export async function planCruise(profile: Profile, companies: CompanyDirectory[]
       (targets.has(r.role) || !!profile.roles[0] && r.title.includes(profile.roles[0])));
     const degrees = ['大专','本科','硕士','博士'];
     const fits = direct.some(r => !profile.degree || !r.degree || degrees.indexOf(profile.degree) >= degrees.indexOf(r.degree));
-    const named = profile.preference.toLowerCase().includes(c.name.toLowerCase());
+    const weight = companyWeight(weights, c.name);
+    if (weight && isBlocked(weight)) continue;
+    const bonus = weight?.score ?? 0;
     const last = state.get(c.name);
     const recent = last?.lastYieldAt !== undefined && now - last.lastYieldAt <= 14 * day;
     const intern = profile.intern && c.internshipUrl;
     const structured = [c.atsUrl, c.campusUrl, c.socialUrl, c.internshipUrl].some(url =>
       url && /^https:\/\/(?:[\w-]+\.jobs\.feishu\.cn|app\.mokahr\.com)\//i.test(url));
-    priority.set(c.name, Number(named)*100 + Number(recent)*50 + Number(fits)*20 + Number(!!direct.length)*10 +
+    priority.set(c.name, bonus + Number(recent)*50 + Number(fits)*20 + Number(!!direct.length)*10 +
       Number(!!intern)*2 + Number(!last)*4 + Number(structured)*2 + Number(hints[target]?.test(c.name))*3 -
       Number(!!last?.failure)*8 - Number(!profile.intern && !c.socialUrl && !c.atsUrl && profile.experience > 2)*4);
-    (named || recent || fits ? known : unknown).push(c);
+    (bonus > 0 || recent || fits ? known : unknown).push(c);
   }
   for (const list of [known, unknown]) list.sort((a,b) => priority.get(b.name)! - priority.get(a.name)! ||
     (state.get(a.name)?.checkedAt ?? 0) - (state.get(b.name)?.checkedAt ?? 0) || tie.get(a.name)! - tie.get(b.name)!);

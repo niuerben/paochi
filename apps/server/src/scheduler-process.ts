@@ -165,7 +165,7 @@ const methods = [
   'createTask', 'claimTask', 'claimNextTask', 'getQueueDepth', 'renewLease', 'getTask', 'getRun',
   'getLatestRun', 'saveCheckpoint', 'getLatestCheckpoint', 'getToolExecution', 'saveToolExecution', 'commitTask',
   'saveJobBatch', 'getJobBatch', 'getJobBatches', 'getJobExport', 'saveJobExport',
-  'lookupCompany', 'registerCompany', 'listCompanies', 'getNextCompanyToSearch', 'getLatestPreference', 'savePreference', 'getLatestResume', 'saveResume',
+  'lookupCompany', 'registerCompany', 'listCompanies', 'getNextCompanyToSearch', 'getLatestPreference', 'savePreference', 'listPreferenceWeights', 'adjustPreferenceWeights', 'getLatestResume', 'saveResume',
   'upsertJob', 'recallJobs', 'getJobById', 'saveRecommendations', 'listRecommendations', 'updateRecommendationStatus',
 ] as const;
 type StoreMethod = typeof methods[number];

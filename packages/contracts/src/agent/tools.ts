@@ -1,3 +1,4 @@
+import { adjustPreferenceWeightInputSchema, preferenceWeightSchema } from '../career/index.js';
 import { z } from 'zod';
 import { id } from '../foundations/common.js';
 import { taskTypeSchema, type Task } from './runtime.js';
@@ -133,6 +134,12 @@ export const toolSpecs = {
       ),
     }),
     write: false,
+  },
+  adjust_preference_weight: {
+    description: '按用户本轮表达调整公司、岗位、城市或特质权重。中性咨询不调整。',
+    input: adjustPreferenceWeightInputSchema,
+    output: z.array(preferenceWeightSchema),
+    write: true,
   },
   update_preference: {
     description: '更新用户的求职偏好提示词（意向岗位、目标城市、薪资底线、排斥规则等）。用户表达偏好变更或不感兴趣反馈时调用。',
@@ -300,6 +307,6 @@ export interface ToolRegistryPort {
 }
 
 /** 智能体最小工具集矩阵常量 */
-export const MAIN_AGENT_TOOLS = ['create_task', 'get_jobs', 'update_preference'] as const;
+export const MAIN_AGENT_TOOLS = ['create_task', 'get_jobs', 'update_preference', 'adjust_preference_weight'] as const;
 export const SEARCH_AGENT_TOOLS = ['webSearch', 'getJobPage', 'exportJobs'] as const;
 export const RECOMMEND_AGENT_TOOLS = ['rerank_jobs', 'push_jobs'] as const;

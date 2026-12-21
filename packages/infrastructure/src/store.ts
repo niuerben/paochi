@@ -5,6 +5,7 @@ import { dirname, resolve, join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { isDeepStrictEqual } from 'node:util';
 import {
+  type PreferenceWeight, type WeightAdjustment, adjustPreferenceWeightInputSchema, normalizeWeightKey,
   companyDirectoryInputSchema, companyDirectorySchema, messageSchema, preferenceSchema, resumeSchema, sessionSchema, syncEventOutput,
   type CompanyDirectory, type CompanyDirectoryInput, type CompanyStorePort,
   companyRoleEvidenceSchema, cruiseStateSchema, type CompanyRoleEvidence, type CruiseState,
@@ -96,6 +97,12 @@ export class SqliteStore implements RuntimeStorePort, JobBatchStorePort, JobStor
           updated_at TEXT NOT NULL
         );
 
+        CREATE TABLE IF NOT EXISTS preference_weights (
+          user_id TEXT NOT NULL, target_type TEXT NOT NULL, target_key TEXT NOT NULL,
+          score INTEGER NOT NULL CHECK(score BETWEEN -100 AND 100),
+          hard_block INTEGER NOT NULL, reason TEXT, updated_at TEXT NOT NULL,
+          PRIMARY KEY(user_id, target_type, target_key)
+        );
         CREATE TABLE IF NOT EXISTS dislike_signals (
           id TEXT PRIMARY KEY NOT NULL,
           user_id TEXT NOT NULL,
@@ -557,6 +564,49 @@ export class SqliteStore implements RuntimeStorePort, JobBatchStorePort, JobStor
       createdAt: row.created_at,
       updatedAt: row.updated_at,
     });
+  }
+
+  async listPreferenceWeights(userId = 'default'): Promise<PreferenceWeight[]> {
+    const rows = this.db.prepare(`SELECT target_type AS targetType, target_key AS targetKey, score,
+      hard_block AS hardBlock, reason, updated_at AS updatedAt FROM preference_weights WHERE user_id = ?`).all(userId);
+    return rows.map(row => ({
+      targetType: row.targetType as PreferenceWeight['targetType'], targetKey: String(row.targetKey),
+      score: Number(row.score), hardBlock: !!row.hardBlock, reason: row.reason == null ? undefined : String(row.reason),
+      updatedAt: String(row.updatedAt),
+    }));
+  }
+
+  private applyWeights(userId: string, items: WeightAdjustment[]) {
+    const read = this.db.prepare('SELECT score, hard_block FROM preference_weights WHERE user_id=? AND target_type=? AND target_key=?');
+    const write = this.db.prepare(`INSERT INTO preference_weights
+      (user_id,target_type,target_key,score,hard_block,reason,updated_at) VALUES (?,?,?,?,?,?,?)
+      ON CONFLICT(user_id,target_type,target_key) DO UPDATE SET score=excluded.score,
+        hard_block=excluded.hard_block, reason=excluded.reason, updated_at=excluded.updated_at`);
+    for (const item of items) {
+      const key = normalizeWeightKey(item.targetType, item.targetKey);
+      const old = read.get(userId, item.targetType, key);
+      const before = Number(old?.score ?? 0);
+      const unlock = item.delta > 0 && item.hardBlock === false;
+      const reset = unlock && (old?.hard_block || before <= -80);
+      const score = Math.max(-100, Math.min(100, (reset ? Math.max(0, before) : before) + item.delta));
+      const blocked = item.hardBlock === true || (!!old?.hard_block && !unlock);
+      write.run(userId, item.targetType, key, score, Number(blocked), item.reason ?? null, new Date().toISOString());
+    }
+  }
+
+  async adjustPreferenceWeights(owner: string | WeightAdjustment[], items?: WeightAdjustment[]) {
+    const userId = typeof owner === 'string' ? owner : 'default';
+    if (Array.isArray(owner)) items = owner;
+    const validated = adjustPreferenceWeightInputSchema.parse({ items });
+    this.transaction(() => this.applyWeights(userId, validated.items));
+    return this.listPreferenceWeights(userId);
+  }
+
+  private recordAchievement(userId: string, jobId: string) {
+    const row = this.db.prepare('SELECT payload FROM jobs WHERE id=? AND user_id=?').get(jobId, userId);
+    if (row) this.applyWeights(userId, [{
+      targetType: 'company', targetKey: JSON.parse(String(row.payload)).company, delta: 15, reason: 'ACHIEVED',
+    }]);
   }
 
   async getLatestPreference(userId = 'default'): Promise<Preference | undefined> {
@@ -1095,6 +1145,11 @@ export class SqliteStore implements RuntimeStorePort, JobBatchStorePort, JobStor
     const target = this;
     return new Proxy(target, {
       get(obj, prop, receiver) {
+        if (prop === 'listPreferenceWeights') return () => obj.listPreferenceWeights(userId);
+        if (prop === 'adjustPreferenceWeights') return (id: string | WeightAdjustment[], items?: WeightAdjustment[]) =>
+          obj.adjustPreferenceWeights(userId, Array.isArray(id) ? id : items);
+        if (prop === 'updateRecommendationStatus') return (id: string, status: RecommendationStatus) =>
+          obj.updateRecommendationStatus(id, status, userId);
         if (prop === 'getLatestPreference') return () => obj.getLatestPreference(userId);
         if (prop === 'savePreference') return (pref: Preference) => obj.savePreference(pref, userId);
         if (prop === 'getLatestResume') return () => obj.getLatestResume(userId);
@@ -1242,6 +1297,9 @@ export class SqliteStore implements RuntimeStorePort, JobBatchStorePort, JobStor
     `);
     this.transaction(() => {
       for (const rec of values) {
+        if (rec.status === 'ACHIEVED' && !this.db.prepare(
+          "SELECT 1 FROM recommendations WHERE user_id=? AND job_id=? AND status='ACHIEVED'",
+        ).get(userId, rec.jobId)) this.recordAchievement(userId, rec.jobId);
         insert.run(
           rec.id,
           rec.jobId,
@@ -1304,15 +1362,16 @@ export class SqliteStore implements RuntimeStorePort, JobBatchStorePort, JobStor
     return Number(result.changes ?? 0);
   }
 
-  async updateRecommendationStatus(id: string, status: RecommendationStatus): Promise<void> {
+  async updateRecommendationStatus(id: string, status: RecommendationStatus, userId = 'default'): Promise<void> {
     recommendationStatusSchema.parse(status);
-    const now = new Date().toISOString();
-    const result = this.db
-      .prepare('UPDATE recommendations SET status = ?, updated_at = ? WHERE id = ?')
-      .run(status, now, id);
-    if (result.changes === 0) {
-      throw new Error(`Recommendation not found: ${id}`);
-    }
+    this.transaction(() => {
+      const row = this.db.prepare('SELECT job_id,status FROM recommendations WHERE id=? AND user_id=?').get(id, userId);
+      if (!row) throw new Error(`Recommendation not found: ${id}`);
+      if (status === row.status) return;
+      this.db.prepare('UPDATE recommendations SET status=?, updated_at=? WHERE id=? AND user_id=?')
+        .run(status, new Date().toISOString(), id, userId);
+      if (status === 'ACHIEVED') this.recordAchievement(userId, String(row.job_id));
+    });
   }
 
   async upsertJob(job: Job, userId = 'default'): Promise<void> {

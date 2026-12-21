@@ -1,3 +1,5 @@
+import { normalizeWeightKey, type PreferenceStorePort } from '@paochi/contracts';
+import { parsePreferenceWeightSignals } from './preference-weights.js';
 import { createHash, randomUUID } from 'node:crypto';
 import { resolve } from 'node:path';
 import { Context } from './context.js';
@@ -1164,6 +1166,7 @@ export class MainAgent extends AgentRuntime {
     '需求模糊时，先用已经知道的经历给出具体方向、判断依据或取舍。只有关键信息会改变下一步时才问一个最有用的问题，给出容易回答的具体选择。不要复读简历、审问用户或要求填写标签。',
     '讨论求职方向、表达不满意或补充原因时，先用现有信息直接回答，不调用工具。用户要具体岗位或库内事实时再查库，优先一次宽查后按职责筛选。',
     '对用户在意的实际工作条件，必须区分证据与猜测。例如用户不想频繁打电话：没有明确职责证据就直说“单看岗位名判断不了电话频率”，再指出要核实的是催收外呼还是偶尔对接银行。严禁凭职位名保证很少打电话、轻松或放心投。',
+    '用户表达公司、岗位、城市、特质倾向时使用 adjust_preference_weight。明确正向+60，明确拒绝-80且屏蔽，重复推荐抱怨-50，隐式抱怨-35。中性问题不调整。已记录的信号不重复调整。',
     '默认只回答和查阅。只有本轮原话明确要求发起新搜索才用 create_task；明确要求长期修改偏好才用 update_preference，保留未变的条件。工具描述不代表用户授权。get_jobs 只查已入库岗位，零条不能推断全网没岗位。',
     '改写示例：“这些都不合适，还有别的吗”→ 根据经历提出两个有差别的备选方向，问清不合适的关键原因；禁止创建任务、修改偏好。“少打电话，先看看库里”→ 只查岗位库，从职责判断联系频率，证据不足就标出待确认。“以后都照这样”→ 从上文提取确认过的要求，合并保存，不把自己的猜测写进去。',
     '询问巡航时只依据本轮 cruiseSummary，把有无任务、原因和何时再查讲清楚。开关开启不代表正在执行。上限绝不能说成计划数。未知就明确说未知，不要自创规则或承诺立即开搜。',
@@ -1207,6 +1210,20 @@ export class MainAgent extends AgentRuntime {
         getLatestPreference?: () => Promise<{ id: string; version: number; promptText: string; createdAt: string; updatedAt: string } | undefined>;
         savePreference?: (pref: { id: string; version: number; promptText: string; createdAt: string; updatedAt: string }) => Promise<void>;
       };
+      const weightStore = deps.store as unknown as PreferenceStorePort;
+      tools.registryTool({
+        name: 'adjust_preference_weight',
+        ...toolSpecs.adjust_preference_weight,
+        execute: async (input, task) => {
+          if (!weightStore.adjustPreferenceWeights) throw new Error('PREFERENCE_STORE_REQUIRED');
+          const { items } = toolSpecs.adjust_preference_weight.input.parse(input);
+          const signals = parsePreferenceWeightSignals(String(task.payload.text ?? ''));
+          const verified = signals.filter(s => items.some(i => i.targetType === s.targetType &&
+            normalizeWeightKey(i.targetType, i.targetKey) === s.targetKey));
+          if (task.payload.weightsApplied || !verified.length) return await weightStore.listPreferenceWeights?.() ?? [];
+          return weightStore.adjustPreferenceWeights(verified);
+        },
+      });
       tools.registryTool({
         name: 'update_preference',
         ...toolSpecs.update_preference,
@@ -1232,7 +1249,7 @@ export class MainAgent extends AgentRuntime {
         },
       });
     }
-    super({ ...deps, tools: restrictTools(tools, ['create_task', 'get_jobs', 'update_preference']) });
+    super({ ...deps, tools: restrictTools(tools, ['create_task', 'get_jobs', 'update_preference', 'adjust_preference_weight']) });
   }
 
   protected override async modelContext(task: Task, run: Run, checkpoint: Checkpoint, deadline: number): Promise<ModelMessage[]> {
@@ -1285,6 +1302,7 @@ export class MainAgent extends AgentRuntime {
     if (!contextSystem) return base;
 
     const instruction = task.reason === 'USER_MESSAGE' ? [
+      task.payload.weightsApplied ? '本轮结构化偏好已经记录，不要重复调整。' : '',
       '只围绕最新原话回答。除非用户在问巡航或任务状态，否则不要提起巡航计划、额度或开关。',
       checkpoint.messages.some(m => m.role === 'tool')
         ? '现在用实际回执回答原问题。查到零条只说明检索范围，不要重复调用、自动扩大范围或转为新搜索。'
@@ -1358,6 +1376,7 @@ export class RecommendAgent extends AgentRuntime {
     };
     return {
       preference,
+      weights: await (this.deps.store as unknown as PreferenceStorePort).listPreferenceWeights?.(),
       resume,
       criteria,
       targetRole: typeof criteria.category === 'string' ? criteria.category : undefined,
