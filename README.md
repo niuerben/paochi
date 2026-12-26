@@ -1,11 +1,11 @@
 <div align="center">
 
-<img src="docs/assets/icon.png" width="92" height="92" alt="泡池求职 Agent" />
+<img src="docs/assets/icon.png" width="92" height="92" alt="泡池" />
 
-<h1>泡池求职 Agent</h1>
+<h1>泡池，你的个人求职助理</h1>
 
 <p>
-  <strong>7×24 自动搜岗、AI 深度匹配、一键批量直投的本地求职智能体工作台</strong>
+  <strong>本地优先的个人求职智能体桌面工作台，支持 7×24 自动搜岗、AI 深度匹配与面试真题整理。</strong>
 </p>
 
 <p>
@@ -20,7 +20,6 @@
   </a>
   <img src="https://img.shields.io/badge/平台-Windows_x64-0F172A?style=flat-square" alt="支持平台" />
   <img src="https://img.shields.io/badge/存储-本地_SQLite-0F172A?style=flat-square" alt="本地优先" />
-  <img src="https://img.shields.io/badge/形态-便携版免安装-0F172A?style=flat-square" alt="便携版" />
 </p>
 
 <p>
@@ -32,7 +31,7 @@
 
 <br />
 
-<img src="docs/assets/preview.png" width="96%" alt="泡池求职 Agent 工作台主界面" />
+<img src="docs/assets/preview.png" width="96%" alt="泡池工作台主界面" />
 
 </div>
 
@@ -40,24 +39,24 @@
 
 ## 快速上手
 
-> 无需配置 Node.js 或命令行，下载 `Paochi-Setup-1.0.0.exe` 双击即可运行。
+> 下载 Windows x64 安装包 `Paochi-Setup-1.0.0.exe`，无需配置 Node.js 或使用命令行。
 
 <table>
   <tr>
     <td width="33.3%" valign="top">
       <img src="docs/assets/icon-step1.svg" width="28" height="28" alt="01" /><br /><br />
-      <strong>下载运行</strong><br />
-      前往 <a href="https://github.com/niuerben/paochi/releases/latest">Releases 最新版本</a> 下载 <code>Paochi-Setup-1.0.0.exe</code>，双击直接启动桌面端。
+      <strong>下载安装</strong><br />
+      前往 <a href="https://github.com/niuerben/paochi/releases/latest">最新版本</a> 下载安装包，双击运行并按提示启动泡池。
     </td>
     <td width="33.3%" valign="top">
       <img src="docs/assets/icon-step2.svg" width="28" height="28" alt="02" /><br /><br />
       <strong>界面配置</strong><br />
-      点击顶栏 <code>设置</code>，填入 AI 模型密钥、维护个人简历与求职偏好，并确认投递规则。
+      打开 <code>设置</code>，配置 AI 模型，填写个人简历和求职偏好。
     </td>
     <td width="33.3%" valign="top">
       <img src="docs/assets/icon-step3.svg" width="28" height="28" alt="03" /><br /><br />
-      <strong>开启巡航</strong><br />
-      打开顶栏 <code>自动巡航</code>，后台智能体 24 小时持续搜岗推荐，随时进入对话分析或批量直投。
+      <strong>搜岗与备考</strong><br />
+      开启 <code>自动巡航</code> 获取推荐。选中目标岗位后，进入 <code>面经</code>，点击 <code>查看面经</code>。
     </td>
   </tr>
 </table>
@@ -67,7 +66,6 @@
 
 1. **AI 配置**：填写模型名称（如 `gpt-4o-mini`）、API Base URL 与 API Key，点击 `保存模型配置` 即刻生效。
 2. **记忆档案**：维护求职偏好（`Preference`）与个人简历（`Resume`），点击 `同步记忆档案` 持久化入库，供智能体对话与推荐消费。
-3. **投递规则**：设置默认简历、批量发送间隔及直投确认开关。
 
 </details>
 
@@ -78,29 +76,27 @@
 <table>
   <tr>
     <td width="50%" valign="top">
-      <img src="docs/assets/icon-cruise.svg" width="36" height="36" alt="7×24 自动巡航" /><br /><br />
-      <strong>7×24 自动巡航</strong><br />
-      SearchAgent 与 RecommendAgent 后台持续值班，按你的求职偏好自动搜集、打分并筛选高匹配岗位。
+      <strong>🔎 7×24 自动巡航</strong><br />
+      应用运行且巡航开启时，后台按求职偏好持续搜索岗位，筛选并推荐匹配的机会。
     </td>
     <td width="50%" valign="top">
-      <img src="docs/assets/icon-chat.svg" width="36" height="36" alt="单话题对话舱" /><br /><br />
-      <strong>单话题对话舱</strong><br />
-      MainAgent 结合个人简历与偏好进行岗位对比、匹配度剖析与深度答疑，支持拖入卡片直接讨论。
+      <strong>🎯 AI 深度匹配</strong><br />
+      结合个人简历和岗位要求，分析匹配度、优势与能力缺口。
     </td>
   </tr>
   <tr>
     <td width="50%" valign="top">
-      <img src="docs/assets/icon-basket.svg" width="36" height="36" alt="投递篮批处理" /><br /><br />
-      <strong>投递篮批处理</strong><br />
-      勾选或拖拽岗位卡片进入顶栏投递篮，底部浮现操作坞，一键完成批量直投、Agent 初筛或归档。
+      <strong>💬 单话题对话舱</strong><br />
+      将岗位卡片拖入对话，围绕目标岗位追问任职要求、对比不同机会。
     </td>
     <td width="50%" valign="top">
-      <img src="docs/assets/icon-privacy.svg" width="36" height="36" alt="本地优先隐私" /><br /><br />
-      <strong>本地优先隐私</strong><br />
-      简历、记忆档案与投递记录全部持久化在本地 SQLite，直连自有大模型 Key，数据不出本机。
+      <strong>📝 面试真题整理</strong><br />
+      按公司和岗位检索公开面经，提取面试题，按轮次和考点分类，保留原帖来源。
     </td>
   </tr>
 </table>
+
+> **数据与隐私**：简历、求职偏好和历史记录默认保存在本地 SQLite。使用外部模型时，相关上下文会发送至你配置的模型服务。
 
 ---
 
@@ -108,10 +104,10 @@
 
 | 模块 | 快捷交互 |
 | :--- | :--- |
-| **选岗** | 顶栏切换 `精选直投` / `岗位库`；左栏支持 `Shift` 连选、`Cmd/Ctrl + A` 全选及分割线耳片折叠。 |
-| **巡航** | 顶栏 `巡航中` 查看 24h 值班密度与后台任务，`自动巡航` 一键控制后台能力开关。 |
-| **批处理** | 勾选或拖拽卡片至顶栏 `投递篮`，底部浮现操作坞（`批量直投`、`Agent 初筛`、`不感兴趣`、`归档`）。 |
-| **对话** | 中栏底部输入回车或拖入卡片展开单话题对话舱，支持上下拉伸、拉顶阅读、历史轮次折叠及锚点跳转。 |
+| **选岗** | 在 `岗位库` 中选择岗位，查看岗位要求和匹配分析。 |
+| **巡航** | 用 `自动巡航` 开启或暂停搜岗，点击 `巡航中` 查看后台任务。 |
+| **面试真题整理** | 打开岗位详情 → `面经` → `查看面经`。有匹配的公开面经时，可按轮次查看题目和高频考点。 |
+| **对话** | 将岗位卡片拖入底部对话舱，或输入问题后按回车发送。 |
 
 ---
 
